@@ -42,7 +42,10 @@ cp spikes/omp-browser-search/spike-lib/lib.js /tmp/<trace>/spike-lib/
 
 ## S02 — строки, структурированный возврат, границы (1–2 вызова)
 
+**Вызов 1 (Eval-ячейка):** присвоение маркера + положительный контроль в самой ячейке + roundtrip:
 ```js
+globalThis.__cellProbe = "PROBE-POSITIVE-42";
+const positiveControl = globalThis.__cellProbe; // должен вернуть маркер — ячейка видит свою глобал
 const tab = await browser.open({ name: "spike02", app: "chromium", url: "https://example.com", wait_until: "load", timeout: 60 });
 const weird = 'кошки "двойные" \'одиночные\' `бэктики` ${7*7} \\n \\t \\r \\ \n новая\n ещё\n и emoji 🦊 中文';
 const viaEvaluate = await tab.evaluate((s) => ({ len: s.length, eq: s === 'кошки "двойные" \'одиночные\' `бэктики` ${7*7} \\n \\t \\r \\ \n новая\n ещё\n и emoji 🦊 中文' }), weird);
@@ -50,26 +53,50 @@ const viaRunArgs  = await tab.run(async ({ tab }, s) => ({ len: s.length, eq: s 
 const struct = { a: [1,2,3], b: { c: "двойка" }, d: true, e: null, f: 1.5 };
 const retEval = await tab.evaluate((s) => s, struct);
 const retRun  = await tab.run(async ({ tab }, s) => s, { args: [struct], timeout: 30 });
-const boundary = await tab.run(async ({ tab, page }) => {
-  await tab.evaluate(() => { window.__mainWorldProbe = "main"; });
-  return {
-    runSide: { bun: typeof Bun, fs: typeof fs, fetch: typeof fetch, process: typeof process },
-    cellProbeVisibleInRun: typeof globalThis.__cellProbe, // задавать globalThis.__cellProbe в ячейке ДО run
-    mainWorldViaTabEvaluate: await tab.evaluate(() => window.__mainWorldProbe),
-    mainWorldViaPageEvaluate: await page.evaluate(() => window.__mainWorldProbe),
-    pageSeesBun: await tab.evaluate(() => typeof Bun),
-  };
-}, { timeout: 30 });
+print(JSON.stringify({ positiveControl, viaEvaluate, viaRunArgs, retEval, retRun }, null, 1));
+```
+**Вызов 2 (Eval-ячейка, та же вкладка):** границы с положительным контролем:
+```js
+const tab = browser.tab("spike02");
+const positiveControl2 = globalThis.__cellProbe; // снова читается в ячейке (маркер ещё не удалён)
+const inRun  = await tab.run(async () => typeof globalThis.__cellProbe, { timeout: 30 });
+const inPage = await tab.evaluate(() => typeof window.__cellProbe);
+await tab.evaluate(() => { window.__mw = "main"; });
+const mainWorld = await tab.run(async ({ page }) => ({
+  pageEvaluateSeesTabEvalGlobal: await page.evaluate(() => window.__mw),
+  tabEvaluateSeesPageEvalGlobal: await page.evaluate(() => { window.__mw2 = "from-page"; return true; }).then(() => tab.evaluate(() => window.__mw2)),
+}), { timeout: 30 });
 let codeWithArgsErr = null;
 try { await tab.run("return 1;", { args: ["x"], timeout: 10 }); } catch (e) { codeWithArgsErr = String(e.message || e).slice(0,160); }
-print(JSON.stringify({ viaEvaluate, viaRunArgs, retEval, retRun, boundary, codeWithArgsErr }, null, 1));
+print(JSON.stringify({ positiveControl2, inRun, inPage, mainWorld, codeWithArgsErr }, null, 1));
+delete globalThis.__cellProbe; // удаление тестовой глобальной после проверки
 ```
-Фактические результаты: `eq:true` (len 83) в обоих каналах; структурированные объекты возвращаются без искажений;
-`runSide` = `{bun:"object", fs:"object", fetch:"function", process:"object"}` (полный Bun/Node runtime в tab.run);
-`cellProbeVisibleInRun:"undefined"` (ядро eval и runtime tab.run изолированы);
-`mainWorldViaTabEvaluate` и `mainWorldViaPageEvaluate` оба = `"main"` → **tab.evaluate и page.evaluate делят main world
-страницы (проверено; расходится с доковым описанием «isolated world» для «прочих Puppeteer evaluations»)**;
-`pageSeesBun:"undefined"`; ошибка code-string+args: `"tab.run() passes args only to a function; a code string receives none"`.
+**Вызов 3 (опционально, задокументированный isolated-world путь):** `frame.evaluate` (доки: isolated world, DOM общий, page scripts не общие):
+```js
+const tab = browser.tab("spike02");
+const frameTest = await tab.run(async ({ page }) => {
+  await page.evaluate(() => { const f = document.createElement("iframe"); f.id = "iso"; f.src = location.href; document.body.appendChild(f); });
+  await new Promise(r => setTimeout(r, 2000)); // дать фрейму загрузиться
+  await page.evaluate(() => { document.getElementById("iso").contentWindow.__frameMain = "frame-main"; });
+  const frame = page.frames().find(f => f !== page.mainFrame());
+  return {
+    positiveControl_mainWorldReadsFrameMain: await page.evaluate(() => document.getElementById("iso").contentWindow.__frameMain),
+    frameEvalSeesFrameMainGlobal: await frame.evaluate(() => window.__frameMain),
+    domWriteFromFrameEval: await frame.evaluate(() => { document.body.setAttribute("data-iso", "yes"); return true; }),
+    domVisibleFromMainWorld: await page.evaluate(() => document.querySelector("#iso").contentDocument.body.getAttribute("data-iso")),
+  };
+}, { timeout: 60 });
+print(JSON.stringify(frameTest, null, 1));
+```
+Фактические результаты: `positiveControl`/`positiveControl2` = `"PROBE-POSITIVE-42"` (маркер жив в ячейке);
+`inRun:"undefined"`, `inPage:"undefined"` (изоляция подтверждена при живом маркере);
+`mainWorld.pageEvaluateSeesTabEvalGlobal:"main"`, `tabEvaluateSeesPageEvalGlobal:"from-page"` — **это задокументированное
+поведение** (browser.md: «Code a run hands to page.evaluate, page.$$eval, ... runs in the page's main world, where
+tab.evaluate runs»); `codeWithArgsErr: "tab.run() passes args only to a function; a code string receives none"`;
+frame: `positiveControl:"frame-main"` (глобал реально существует в main world фрейма), `frameEvalSeesFrameMainGlobal:
+undefined` (JSON её опустит — `undefined`), DOM-мутация из `frame.evaluate` видна из main world — изоляция
+`frame.evaluate` подтверждена с положительным контролем. Примечание: `fetch` в теле run — fetch Bun-хоста, не страницы
+(проверено: CDP-событий от него нет); `page.on('request'/'requestfailed'/'response')` внутри run не срабатывают (0 событий).
 
 ## S03 — ручная пауза (2 вызова + ручное действие пользователя)
 
@@ -98,17 +125,41 @@ print(JSON.stringify({ viaEvaluate, viaRunArgs, retEval, retRun, boundary, codeW
    → `{ marker: "K3R7Q", status: "true", openedAt: "<из вызова A>" }` — вкладка, документ и localStorage
    сохранились между двумя вызовами Eval, включая ручное действие пользователя.
 
-## S04 — видимость (результат: частичный, см. отчёт)
+## S04 — видимость (FAIL; основной случай воспроизведён по R2)
 
-- Показать: работает (S03, `headed: true` при open).
-- Скрыть живую вставку: `browser.open({ name, headed: false })` → ошибка
-  `Tab "spike03" is bound to a different browser (headless visible). Close it first.`
-  Поддерживаемого live-скрытия окна managed Chromium на Linux нет (проверено по исходникам бинарника:
-  `ZNt` обрабатывает только webkit-вкладки; `nDt` закрывает только вкладки `kindTag==="headless"`;
-  changelog: «Chromium tabs still change mode with the next open»).
-- Close + reopen той же страницы: в-документное состояние формы сбрасывается, **и localStorage не
-  сохраняется** — видимый и скрытый shared-браузеры — разные экземпляры с разными профилями
-  (проверено: `spike.openedAt` после close+reopen = `null`).
+**Основной продуктовый случай: hidden-вкладка с challenge → показать ЕЁ.** 2 вызова:
+
+```js
+const url = "file://<abs path>/spikes/omp-browser-search/fixtures/manual-pause.html";
+// (1) hidden-вкладка встречает "challenge" (default — без headed)
+const t = await browser.open({ name: "spike11", app: "chromium", url, wait_until: "load", timeout: 60 });
+await t.evaluate(() => {
+  window.__challenge = "CHL-SECRET-11";
+  document.getElementById("marker").value = "CHL-SECRET-11";
+  localStorage.setItem("spike.challenge", "CHL-SECRET-11");
+});
+const hiddenState = await t.evaluate(() => ({ doc: window.__challenge,
+  field: document.getElementById("marker").value, storage: localStorage.getItem("spike.challenge") }));
+// (2a) показать живую вкладку без close
+let showErr = null;
+try { await browser.open({ name: "spike11", app: "chromium", headed: true, timeout: 30 }); }
+catch (e) { showErr = String(e.message || e); }
+// (2b) единственный поддерживаемый путь: close + reopen headed
+await browser.close({ name: "spike11" });
+const t2 = await browser.open({ name: "spike11", app: "chromium", url, wait_until: "load", headed: true, timeout: 60 });
+const after = await t2.evaluate(() => ({ doc: window.__challenge,
+  field: document.getElementById("marker").value, storage: localStorage.getItem("spike.challenge") }));
+print(JSON.stringify({ hiddenState, showErr, after }, null, 1));
+await browser.close({ name: "spike11" });
+```
+Фактические результаты: `hiddenState` = все три маркера на месте; `showErr` =
+`Tab "spike11" is bound to a different browser (headless hidden). Close it first.` (live-показ невозможен);
+`after`: `doc` — отсутствует (`undefined`), `field: ""`, `storage: null` — document, форма и storage утеряны
+(видимый/скрытый shared-браузеры — разные профили). **Исходную headless-страницу с challenge показать, сохранив
+challenge, в этой среде нельзя.** Поддерживаемого live show/hide для managed Chromium на Linux нет
+(исходники бинарника: `ZNt` — только webkit; `nDt` — закрывает только headless-kind; changelog
+«Chromium tabs still change mode with the next open»). Раннее наблюдение v1 (visible→hidden: ошибка
+`bound to a different browser (headless visible)`) — валидно, но не заменяет этого воспроизведения.
 
 ## S05 — ошибка и cleanup (2 вызова)
 
@@ -131,3 +182,73 @@ print(JSON.stringify({ viaEvaluate, viaRunArgs, retEval, retRun, boundary, codeW
 
 Не воспроизведено live (документировано): отмена (user-interrupt) вызова; crash renderer
 («fails at once and recycles the worker ... reloads the page»); idle-close 1800 s; freeze at turn settle.
+
+## S07 (повторные проверки по R1) — сеть-политика A/B, redirect, popup
+
+Механизм наблюдения — `tab.requests()` (request log вкладки; `failureText` различает policy-аборт и сетевую
+ошибку). Целевой loopback: `127.0.0.1:45671` — порт вне bad-port списка Fetch, до тестов проверено
+`ss -tlnp` (на loopback на этом порту ничего не слушало) → реальные внутренние сервисы не затрагивались.
+
+```js
+// A: без политики (вкладка на https://example.com)
+const A = await tabA.run(async ({ tab, page }) => {
+  const f = async (u) => page.evaluate(async (url) => {
+    try { const r = await fetch(url, { mode: "no-cors" }); return "ok-" + r.status; } catch (e) { return "ERR"; }
+  }, u);
+  const loopA = await f("http://127.0.0.1:45671/");
+  const extA  = await f("https://httpbin.org/ip");
+  await new Promise(r => setTimeout(r, 500));
+  return { loopA, extA, log: (await tab.requests()).map(r => ({ u: r.url, s: r.status, f: r.failureText })) };
+}, { timeout: 120 });
+// B: та же страница, allowed_domains ["example.com","www.example.com"] — те же URL + разрешённый
+const B = await tabB.run(async ({ tab, page }) => { /* то же, плюс f("https://example.com/") */ };
+```
+Фактические результаты: A: loop → `ERR` + log `net::ERR_CONNECTION_REFUSED` (запрос вышел на loopback),
+ext → 200 (запрос вышел наружу). B: loop → `ERR` + log `blocked by allowed_domains`; ext → `ERR` +
+`blocked by allowed_domains`; example.com → 200. Вывод: отказ при `allowed_domains` — policy-аборт
+(различимый текст; контроль без политики для тех же URL показывает уходящий/успешный запрос).
+
+```js
+// redirect с разрешённого хоста на запрещённое назначение
+const rt = await browser.open({ name: "spike16", app: "chromium", url: "about:blank", timeout: 30, allowed_domains: ["httpbin.org"] });
+await rt.goto("https://httpbin.org/redirect-to?url=https%3A%2F%2Fexample.com%2F&status_code=302", { timeout: 45 });
+```
+→ `net::ERR_BLOCKED_BY_CLIENT`, вкладка на `about:blank`; log: httpbin `302 ok`, затем `example.com` →
+`blocked by allowed_domains` — назначение redirect покрывается политикой.
+
+```js
+// popup: diff CDP Target.getTargets до/после кликов (fixture popup.html)
+const snap = () => pop.run(async ({ page }) => {
+  const cdp = await page.createCDPSession();
+  const { targetInfos } = await cdp.send("Target.getTargets");
+  return targetInfos.filter(t => t.type === "page").map(t => t.targetId.slice(0, 8) + "|" + (t.url || "(empty)"));
+}, { timeout: 30 });
+const before = await snap();
+await pop.click("#winopen"); await new Promise(r => setTimeout(r, 2000));
+const afterWinOpen = await snap();
+await pop.click("#blank");   await new Promise(r => setTimeout(r, 2000));
+const afterBlank = await snap();
+```
+Фактические результаты: клик `_blank` → +1 новый page-target; повторный `window.open` с тем же именем →
+нового target не появилось (переиспользование именованного окна — правдоподобно, не подтверждено).
+Popup-targetы отсутствуют в `browser.tabs()` (managed-список); `browser.targets()` существует
+(сериализуемая проекция ограничена `_targetId`); содержимое data:-попапов из target-list не читается.
+Очистка неуправляемых target'ов: CDP `Target.closeTarget` по каждому `type:"page"` с пустым url.
+
+```js
+// Google /goto под строгим allowlist + разрешение opaque-токена
+// вкладка: https://www.google.com/search?q=... c allowed_domains ["google.com","www.google.com"]
+await g.run(async ({ tab }) => { await tab.click('a[href*="/goto?"]', { timeout: 20 }); }, { timeout: 60 });
+// → URL не изменился, в tab.requests() нет нового document-запроса
+// разрешение токена из страницы (без allowlist):
+await g2.evaluate(async () => {
+  const a = document.querySelector('a[href*="/goto?"]');
+  const manual = await fetch(a.href, { redirect: "manual" });   // → status 0, type "opaqueredirect", Location null
+  const follow = await fetch(a.href, { mode: "no-cors" });      // → type "opaque", r.url === ""
+  const xhr = await new Promise(res => { const x = new XMLHttpRequest(); x.open("GET", a.href); x.onload = () => res(x); x.onerror = () => res(x); x.ontimeout = () => res(x); x.timeout = 20000; x.send(); });
+  return { xhrOn: xhr.status, responseURL: xhr.responseURL };   // → onerror, responseURL ""
+});
+```
+Фактический результат: opaque-токен из страницы без навигации не разрешается ни одним из трёх способов
+(Fetch-спецификация прячет Location для manual 3xx; opaque-ответы не несут url; XHR маскирует responseURL) —
+разрешение только топ-левел навигацией (S06: `tab.url()` после follow = `https://www.selenium.dev/`).
