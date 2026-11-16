@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Spike popup</title>
+</head>
+<body>
+  <h1>Spike: новые окна</h1>
+  <button id="winopen">window.open</button>
+  <a id="blank" href="data:text/html,%3Ctitle%3ESpike blank child%3C%2Ftitle%3E" target="_blank">blank link</a>
+  <script>
+    document.getElementById("winopen").addEventListener("click", function () {
+      window.open("data:text/html,%3Ctitle%3ESpike winopen child%3C%2Ftitle%3E", "spikechild", "width=400,height=300");
+    });
+  </script>
+</body>
+</html>

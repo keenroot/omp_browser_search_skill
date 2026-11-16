@@ -1,0 +1,87 @@
+{
+  "observedAt": "2026-11-16T20:20:00Z/23:40Z (UTC+? see report; timestamps local)",
+  "environment": {
+    "omp": "18.21.0",
+    "chromium": "Chrome for Testing 150.0.7871.24 (~/.omp/puppeteer/chrome/linux-150.0.7871.24)",
+    "managedChromiumMode": "headless hidden shared (default); headed visible shared (headed:true) — separate browser instances with separate profiles",
+    "region": "DE (German Google, 'Google Suche')",
+    "queryFingerprint": { "length": 28, "sum": 905, "note": "нейтральный технический запрос, текст не публикуется" }
+  },
+  "google": {
+    "requestedUrl": "https://www.google.com/search?q=<query>",
+    "observedUrlPattern": "https://www.google.com/search?q=<query>(&sei=...)",
+    "title": "<query> - Google Suche",
+    "blocked": false,
+    "consent": {
+      "present": true,
+      "language": "de",
+      "buttons": ["Alle ablehnen", "Alle akzeptieren", "Weitere Optionen"],
+      "action": "клик «Alle ablehnen» (reject-all, однозначно распознано); cookie сохраняется на повторных открытиях в том же profile"
+    },
+    "organicResults": {
+      "containerClass_div_g": 0,
+      "h3Total": 10,
+      "note": "layout 2026: div.g не используется; органические результаты — h3 вне div.g; первый h3 — ответ AI-режима",
+      "aiOverview": "присутствует ('KI-Modus' / 'Übersicht mit KI')"
+    },
+    "resultLinks": {
+      "pattern": "https://www.google.com/goto?url=<opaquetoken>",
+      "plaintextUrlInHref": false,
+      "redirectResolution": "проверено: follow одного /goto-ссылка привёл к https://www.selenium.dev/ (title 'Selenium', ~3000 символов текста)",
+      "implication": "адаптер Google обязан разрешать URL через navigation, href — непрозрачный токен"
+    },
+    "publicPageRead": {
+      "finalUrl": "https://www.selenium.dev/",
+      "title": "Selenium",
+      "textLength": 2998
+    }
+  },
+  "duckduckgo": {
+    "requestedUrl": "https://duckduckgo.com/?q=<query>",
+    "attempts": [
+      { "n": 1, "result": "net::ERR_TIMED_OUT (60s, wait_until=load)" },
+      { "n": 2, "result": "ok (90s, wait_until=domcontentloaded + 3s settle)" }
+    ],
+    "observedUrlPattern": "https://duckduckgo.com/?q=<query>",
+    "title": "<query> at DuckDuckGo",
+    "blocked": false,
+    "consent": { "present": false },
+    "organicResults": {
+      "containerClass_result": 0,
+      "resultLinks_a_result_a": 10,
+      "h3Total": 7,
+      "note": "layout 2026: контейнер .result не найден; ссылки a.result__a присутствуют (10)"
+    }
+  },
+  "readerPolicy": {
+    "allowedDomains": {
+      "verified": [
+        "fetch к разрешённому хосту (example.com) -> 200 basic",
+        "fetch к чужому хосту (httpbin.org) -> Failed to fetch (abort до отправки)",
+        "fetch к 127.0.0.1:1 -> Failed to fetch (abort; реальный локальный сервис НЕ затрагивался)",
+        "top-level goto на недопустимый хост (google.com) -> net::ERR_BLOCKED_BY_CLIENT"
+      ],
+      "documentedNotLiveVerified": ["WebSocket abort (тот же network manager)", "это не sandbox (цитата из доков)"]
+    },
+    "schemes": {
+      "javascript_goto": "net::ERR_ABORTED — заблокировано",
+      "data_url_open": "разрешено (title прочитан)",
+      "file_goto": "разрешено, даже при установленном allowed_domains -> scheme-политика должна быть в слое домена, allowed_domains file: не покрывает"
+    },
+    "topLevelRedirects": {
+      "verified": "https://google.com -> https://www.google.com/ (наблюдаемый URL — финальный)",
+      "note": "www.example.com редиректа не дал; использован google.com"
+    },
+    "newWindows": {
+      "verified": "window.open() и target=_blank не создают управляемых вкладок: browser.tabs() не меняется; popup не отслеживается"
+    },
+    "downloads": {
+      "verified": "downloads dir из open-опции принимает файл (spike-download.txt, 16 B, содержимое совпало); результат waitForDownload — объект c suggestedFilename: string (не Puppeteer API)",
+      "default": "без опции downloads — временная папка на вкладку"
+    },
+    "threats": {
+      "actuallyBlocked": ["cross-host subresource requests (при allowed_domains)", "private-network subresource (при allowed_domains)", "top-level navigation к недопустимому хосту (при allowed_domains)", "javascript: navigation"],
+      "remaining": ["file: navigation (allowed_domains не покрывает)", "data: URL", "new windows/popups (не отслеживаются, не блокируются)", "downloads (изолируются в каталог вкладки, но не блокируются)", "exfiltration на разрешённый хост и DNS rebinding — allowed_domains 'not a sandbox'"]
+    }
+  }
+}

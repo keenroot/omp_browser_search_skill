@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Spike manual pause</title>
+</head>
+<body>
+  <h1>Spike: ручная пауза</h1>
+  <p id="hint">Введите маркер из инструкции агента в поле «маркер», любой текст в «заметка» и нажмите «Отправить».</p>
+  <form id="form">
+    <label>маркер <input id="marker" name="marker" type="text" autocomplete="off"></label>
+    <label>заметка <input id="note" name="note" type="text" autocomplete="off"></label>
+    <label>режим <select id="mode" name="mode"><option value="a">a</option><option value="b">b</option></select></label>
+    <button type="submit" id="submit">Отправить</button>
+  </form>
+  <p id="status" data-submitted="false">не отправлено</p>
+  <script>
+    document.getElementById("form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var s = document.getElementById("status");
+      s.textContent = "отправлено";
+      s.dataset.submitted = "true";
+      s.dataset.marker = document.getElementById("marker").value;
+    });
+  </script>
+</body>
+</html>
