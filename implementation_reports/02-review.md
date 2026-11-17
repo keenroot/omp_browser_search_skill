@@ -1,4 +1,41 @@
-# Повторное REVIEW CONTRACT_02_BROWSER_LIFECYCLE
+# Итоговое REVIEW CONTRACT_02_BROWSER_LIFECYCLE
+
+Дата: 2026-11-18.
+Коммит: `9e93767f92d25767120edbab242d59944c97e5a3`.
+Вердикт: **ACCEPTED**.
+Роль: REVIEWER. Реализация и отчёт IMPLEMENTER не изменялись; обновлены это ревью и STATE.
+
+## Закрытие замечаний
+
+| Замечание | Итог |
+|---|---|
+| C02-R1 | **CLOSED**, без регрессии. Отклонённый search сохраняет pending-вкладку и lock действующей операции. Обе регрессии проходят, включая третий конкурентный вызов. |
+| C02-R2 | **CLOSED**, без регрессии. Ошибка закрытия при replacement сохраняет прежнюю запись/targetId и не создаёт новую вкладку. Повторный cleanup и сохранение чужого target проверены. |
+| C02-R3 | **CLOSED**. Загруженный main document определяется с учётом 4xx/5xx и 304; блокировка iframe не превращается в main redirect. Fake независимо задаёт финальный URL через `gotoFinalUrl`, прежняя эвристика из него удалена. DOM non-2xx остаётся доступным для детектора и ручной паузы; настоящая блокировка main redirect сохранена. |
+
+## Независимые проверки REVIEWER
+
+- Рабочее дерево до ревью чистое, HEAD соответствует указанному коммиту. Проверены diff, production-код, fixtures, `02-lifecycle.md`, интерфейс и предыдущие замечания.
+- `node --test --test-isolation=none browser-search/test/*.test.js`: **59 tests, 59 pass, 0 fail**. Включены прежние проверки 01, B00/B04–B07 и регрессии C02-R1–R3.
+- Дополнительный прогон без сети через production adapter: main status **200, 304, 403, 404, 429, 500, 503** с заблокированным iframe. Во всех семи случаях `openTab.ok=true`, одна собственная вкладка, iframe присутствует только в `blockedSubresources`; cleanup оставляет ноль собственных вкладок.
+- Дополнительный прогон через production facade и тестовый engine для **403, 429, 503**: `search → needs_user_action → ранний resume с той же паузой → изменение challenge DOM в fake → resume ok → replay ok`. OperationId/documentKey сохранены, `goto=1`, повтор результата не меняет счётчики browser-вызовов, чужая вкладка переживает завершение и close. Это детерминированная модель ручного действия, не live CAPTCHA и не ввод пользователя.
+- Настоящий по модели main **302 → blocked destination** проверен с финальным `chrome-error://chromewebdata/` и с сохранённым исходным URL. Оба варианта дают `navigation_blocked`, `stage:redirect`, точное origin назначения и cleanup. Allowlist не расширялась.
+- `git diff 9e93767^ 9e93767 --check`: PASS.
+- Граф обновлён до SHA коммита; вызов `navigate → isLoadedDocumentStatus` подтверждён графом и чтением исходников.
+
+## Live-свидетельства и ограничения принятия
+
+Изучены live-скрипты и отчёт IMPLEMENTER: B00–B07, реальная пауза между Eval-вызовами, ручной ввод и resume без reload; в исправлениях — main 200 с blocked CSS/iframe и main 403 с blocked iframe, `ok:true`, `hasChallengeWidget:true`, отдельный запрещённый main redirect. Обязательные результаты контракта подтверждены отчётом и контролируемыми сценариями; обнаруженные отказные ветки закрыты независимыми проверками выше.
+
+Независимый live-прогон OMP/Chromium/Qwen и ручной ввод в этом ревью — **NOT_RUN**. Их не подменяют unit/mocks. Принятие опирается на live-свидетельства IMPLEMENTER и независимую проверку кода/детерминированных сценариев REVIEWER.
+
+Согласованные ограничения сохраняются: managed headed workflow на время задачи; GPU hardware, отключение в managed-режиме UNAVAILABLE по решению 01; host allowlist не гарантирует защиту от DNS rebinding, popup без доказанного opener ownership не закрывается; TTL проверяется при операциях, cleanup после разрушения runtime — best effort. Это не приёмка live-поиска или reader: engine/reader ещё отсутствуют.
+
+Следующий этап — `implementation_contracts/CONTRACT_03_DUCKDUCKGO.md`, по отдельному назначению IMPLEMENTER. Контракт 03 в рамках этого ревью не начат.
+
+---
+
+# История: повторное REVIEW CONTRACT_02_BROWSER_LIFECYCLE
 
 Дата: 2026-11-18.
 Коммит: `98e27b061227894013d272259614082b06f8390b`.

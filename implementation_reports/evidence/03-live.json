@@ -1,0 +1,143 @@
+{
+  "environment": {
+    "omp": "18.22.0",
+    "model": "llama.cpp/Qwen3.8-27B-UD-Q5",
+    "browser": "managed Chromium",
+    "headed": true,
+    "allowedDomains": [
+      "duckduckgo.com"
+    ]
+  },
+  "liveQueries": 2,
+  "checks": [
+    {
+      "kind": "RU",
+      "status": "ok",
+      "startedAt": "2026-11-17T23:21:57.729Z",
+      "finishedAt": "2026-11-17T23:21:59.228Z",
+      "engines": [
+        {
+          "engine": "duckduckgo",
+          "status": "ok",
+          "extractedCount": 10,
+          "returnedCount": 3,
+          "durationMs": 1497
+        }
+      ],
+      "budget": {
+        "remainingSearches": 2,
+        "remainingReads": 6,
+        "remainingTextChars": 48000
+      },
+      "results": [
+        {
+          "sourceId": "s_4b79902708cf83bc",
+          "url": "https://docs.python.org/ru/3/tutorial/index.html",
+          "urlStatus": "direct",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 1
+            }
+          ],
+          "snippetPresent": true
+        },
+        {
+          "sourceId": "s_d37da56126820e58",
+          "url": "https://docs.python.org/",
+          "urlStatus": "direct",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 2
+            }
+          ],
+          "snippetPresent": true
+        },
+        {
+          "sourceId": "s_68557084f1bd019f",
+          "url": "https://www.python.org/doc/",
+          "urlStatus": "direct",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 3
+            }
+          ],
+          "snippetPresent": true
+        }
+      ],
+      "ownTabPresent": false,
+      "navigation": "Previously observed test-owned RU tab reused without a second query"
+    },
+    {
+      "kind": "EN",
+      "status": "ok",
+      "startedAt": "2026-11-17T23:21:59.228Z",
+      "finishedAt": "2026-11-17T23:22:00.731Z",
+      "engines": [
+        {
+          "engine": "duckduckgo",
+          "status": "ok",
+          "extractedCount": 9,
+          "returnedCount": 3,
+          "durationMs": 1502
+        }
+      ],
+      "budget": {
+        "remainingSearches": 2,
+        "remainingReads": 6,
+        "remainingTextChars": 48000
+      },
+      "results": [
+        {
+          "sourceId": "s_cb7dc427bfeee363",
+          "url": "https://docs.python.org/",
+          "urlStatus": "direct",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 1
+            }
+          ],
+          "snippetPresent": true
+        },
+        {
+          "sourceId": "s_822b5498199ed478",
+          "url": "https://www.python.org/doc/",
+          "urlStatus": "direct",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 2
+            }
+          ],
+          "snippetPresent": true
+        },
+        {
+          "sourceId": "s_4942c9fd710c433f",
+          "url": "https://docs.python.org/3/tutorial/index.html",
+          "urlStatus": "direct",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 3
+            }
+          ],
+          "snippetPresent": true
+        }
+      ],
+      "navigation": "Production DuckDuckGo adapter navigation"
+    }
+  ],
+  "cleanup": {
+    "tabs": []
+  },
+  "manualAction": false,
+  "finalRuntimeCheck": {
+    "bun": "1.4.4",
+    "node": "26.3.0",
+    "tabs": [],
+    "lib": "03.0"
+  }
+}

@@ -1,16 +1,17 @@
-# browser-search — интерфейс ядра (CONTRACT_01)
+# browser-search — интерфейс (CONTRACT_01–03)
 
 Доменный API проекта. Схема зафиксирована (`schemaVersion: 1`); браузерные и
-поисковые адаптеры подключаются контрактами 02–06. На этапе 01 bootstrap
-публикует только ядро: без адаптеров `search`/`read` возвращают
-`failed`/`error.code = "adapter_unavailable"`, сетевых действий нет.
+поисковые адаптеры подключаются контрактами 02–06. На этапе 03 bootstrap
+подключает DuckDuckGo. Google и reader ещё отсутствуют. При поставляемом
+`engineMode:"both"` успешный DDG даёт `partial`, Google — `not_attempted`.
+`read` пока возвращает `adapter_unavailable`.
 
 ## Загрузка
 
 ```js
 // OMP JS Eval, reset:true в свежей сессии:
 %load <install-dir>/browser-search/bootstrap.js
-// -> {"ok":true,"lib":"02.0","schemaVersion":1,
+// -> {"ok":true,"lib":"03.0","schemaVersion":1,
 //     "capabilities":["core","browser"],...}
 
 const api = globalThis.__ompBrowserSearch;
@@ -210,11 +211,53 @@ await api.close({ taskId: "t_…" });
 //      releasedSources: 1, releasedSnapshots: 0, releasedCursors: 0 } }
 ```
 
-На этапе 02 установлены ядро и browser lifecycle (`capabilities` содержит
-`browser`), но engine/reader-адаптеров ещё нет: шаги 1 и 2 возвращают
-`failed` с `error.code = "adapter_unavailable"` и не создают
-task/вкладку. Lifecycle-проверки используют адаптер напрямую или
-тестовые engine-адаптеры; продуктовая регистрация движков — этапы 03–06.
+На этапе 03 шаг 1 работает с DuckDuckGo (в режиме `both` итог `partial`
+до появления Google). Шаг 2 пока возвращает `adapter_unavailable`.
+`capabilities:["core","browser"]` описывает инфраструктуру; установленный
+движок указан в bootstrap `note`. Полный skill ещё не собирался.
+
+## DuckDuckGo (этап 03)
+
+- `src/duckduckgo.js`: `createDuckDuckGoAdapter()` →
+  `{engine:"duckduckgo",search(ctx),resume(ctx)}` по общей границе адаптеров.
+  Bootstrap регистрирует его, не меняя поставляемый конфиг `both`.
+- Единственный интерфейс — `https://duckduckgo.com/?q=…`, query через
+  `URL.searchParams.set`, allowlist `["duckduckgo.com"]`. HTML/lite и
+  альтернативные движки не используются. Поиск не открывает источники.
+- Live 2026-11-18: органика `article[data-testid="result"]`, главный
+  заголовок `h2 a[data-testid="result-title-a"]`, snippet только внутри
+  карточки `[data-result="snippet"]`. `a.result__a` оказались похожими
+  запросами, для органики не используются. Реклама `data-testid="ad"`
+  не входит в выбранные карточки; известные ad-маркеры исключаются отдельно.
+  Sitelinks и меню не получают отдельного rank.
+- Один closure-free `extractDdgDocument` исполняется и на live DOM, и на
+  HTML-fixtures в Chromium. До передачи в Eval: ≤64 карточек, title/snippet
+  ≤300/400 code points, href ≤2049 (превышающий 2048 не становится URL).
+  `extractedCount` сохраняет число извлечённых карточек до limit/merge;
+  ядро ограничивает заявленное адаптером число 64.
+- `.no-results` + явный текст `No results found for…` — позитивный empty
+  в fixture. Live-пустая выдача не вызывалась: допускаются только два
+  обычных live-запроса. Пустой/неизвестный DOM → `markup_changed` после
+  ограниченного ожидания, а не empty; нераспознанный blocked → `blocked`.
+- Consent/challenge → общий `needs_user_action`. Автокликов нет, включая
+  Accept all. `resume` только перечитывает страницу своего task/slot,
+  проверяет host/path/query, не вызывает goto/submit. Проверки общих
+  operationId/TTL/ownership остаются в facade/lifecycle.
+- Навигация ≤30 s; DOM-ожидание ≤10 s с интервалом 250 ms, отдельное чтение
+  ≤10 s; все ограничены остатком stage deadline. Автоповторов нет.
+  Терминальные исходы закрывают свой slot; ручная пауза его сохраняет.
+- `src/duckduckgo-url.js`: direct external HTTP(S) проходят `assessUrl`.
+  Только HTTPS `/l/?uddg=…` на `duckduckgo.com`/`www.duckduckgo.com`
+  декодируется стандартным URLSearchParams ровно один раз, с одним `uddg`;
+  credentials/нестандартный порт/непригодное назначение запрещены.
+  Decoder проверен на fixtures, на двух live-запросах были direct URLs.
+  Иные DDG wrappers остаются `url:null`, `urlStatus:"unresolved"` с
+  `diagnosticHref` ≤500; никаких пробных переходов на источники.
+- Проверки: `node --test --test-isolation=none browser-search/test/*.test.js`;
+  OMP: `testing/live-duckduckgo.js`, `runDdgFixtures({browser})` (локальные
+  routes, не live DDG). `ddgFacade(browser)` задаёт тестовый snapshot конфига
+  `duckduckgo`, не записывает конфиг на диск. `checkObservedRu` переиспользует
+  только вкладку, созданную диагностической RU-навигацией этого прогона.
 
 ## Лимиты (окончательные)
 

@@ -273,7 +273,9 @@ export function createFacade(options = {}) {
     return {
       engine,
       status,
-      extractedCount: results.length,
+      extractedCount: Number.isInteger(source.extractedCount)
+        ? Math.max(results.length, Math.min(limits.maxSourcesPerTask, source.extractedCount))
+        : results.length,
       returnedCount: 0,
       durationMs: Math.max(0, Math.round(Number(durationMs) || 0)),
       results,

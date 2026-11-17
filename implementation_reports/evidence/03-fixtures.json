@@ -1,0 +1,98 @@
+{
+  "environment": "OMP JS Eval + managed Chromium; local tab.route fixtures, not live DuckDuckGo",
+  "kind": "fixtures",
+  "checks": {
+    "organic": {
+      "status": "ok",
+      "engineStatus": "ok",
+      "count": 3,
+      "results": [
+        {
+          "sourceId": "s_f0555bf9dd4a94bf",
+          "title": "First & Unicode Я 😀",
+          "url": "https://example.org/one?q=1#part",
+          "urlStatus": "direct",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 1
+            }
+          ],
+          "snippet": "Only first snippet"
+        },
+        {
+          "sourceId": "s_4a2e072c8f9d7f7d",
+          "title": "Second",
+          "url": "https://example.net/two?x=1#f",
+          "urlStatus": "decoded",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "sourceId": "s_5b39e915b61672bb",
+          "title": "Third",
+          "url": null,
+          "urlStatus": "unresolved",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 3
+            }
+          ],
+          "snippet": "Only third snippet",
+          "diagnosticHref": "/opaque?token=fixture"
+        }
+      ],
+      "queryRoundtrip": true,
+      "cleanup": true
+    },
+    "empty": {
+      "status": "ok",
+      "engineStatus": "empty",
+      "count": 0,
+      "queryRoundtrip": true,
+      "cleanup": true
+    },
+    "unknown": {
+      "status": "failed",
+      "engineStatus": "markup_changed",
+      "count": 0,
+      "queryRoundtrip": true,
+      "cleanup": true
+    },
+    "consent": {
+      "status": "needs_user_action",
+      "engineStatus": "needs_user_action",
+      "count": 0,
+      "reason": "explicit_consent_widget",
+      "queryRoundtrip": true,
+      "sameDocument": true,
+      "goto": 1,
+      "cleanup": true
+    },
+    "challenge": {
+      "status": "needs_user_action",
+      "engineStatus": "needs_user_action",
+      "count": 0,
+      "reason": "explicit_challenge_widget",
+      "queryRoundtrip": true,
+      "sameDocument": true,
+      "goto": 1,
+      "cleanup": true
+    },
+    "timeout": {
+      "status": "timeout",
+      "elapsedMs": 229,
+      "cleanup": true,
+      "goto": 0
+    }
+  },
+  "cleanup": {
+    "tabs": []
+  },
+  "note": "timeout.goto is the existing lifecycle completed-goto counter; timeout may fail before it increments. Unit browser.calls.goto separately verifies one attempted navigation."
+}
