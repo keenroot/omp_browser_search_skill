@@ -4,11 +4,11 @@
 
 ## Текущий результат
 
-- 03: **PASS IMPLEMENTER**, независимое ревью ещё не выполнено. Отчёт: `implementation_reports/03-duckduckgo.md`.
+- 03: **ACCEPTED REVIEWER** по коммиту `8d5f758aa0ea194d07cf2a654ec49d4269f286a2` (2026-11-18). Отчёт: `implementation_reports/03-duckduckgo.md`; ревью: `implementation_reports/03-review.md`. Блокирующих замечаний нет.
 - Два обычных live-запроса OMP/Chromium/Qwen успешны: RU extracted 10 / returned 3, EN 9 / 3, пригодные direct URL и source provenance; статьи не открывались; итог `browser.tabs()=[]`.
 - Минимальные HTML-fixtures проходят в реальном Chromium через `tab.route`: organic/empty/unknown/consent/challenge и bounded timeout. Это локальные страницы, не live DDG/CAPTCHA.
-- Unit: **65/65 PASS**, включая 59 прежних и 6 DDG. Свидетельства: `implementation_reports/evidence/03-live.json`, `03-fixtures.json`, `03-tests.txt`.
-- Следующий шаг: REVIEWER контракта 03. Следующий контракт начинается только после принятия 03 и отдельного назначения.
+- Unit: **65/65 PASS**, включая 59 прежних и 6 DDG, независимо повторены REVIEWER. Дополнительно проверены both/dedup, changed host/path/query, challenge resume/replay, decoder и сохранение чужой вкладки. Live/Chromium-свидетельства IMPLEMENTER изучены; независимый live-повтор REVIEWER — NOT_RUN. Свидетельства: `implementation_reports/evidence/03-live.json`, `03-fixtures.json`, `03-tests.txt`.
+- Следующий шаг: назначить IMPLEMENTER `CONTRACT_04_GOOGLE.md`. Контракт 04 автоматически не начат.
 
 ## Принятые зависимости
 
