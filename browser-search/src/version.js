@@ -18,9 +18,12 @@ export const LIMITS = Object.freeze({
   extractionMethodMaxChars: 100,
   // Absolute http(s) URLs longer than this are not usable for navigation.
   urlMaxChars: 2048,
-  // Derived upper bound of one search envelope: 2 engines × 10 results with
-  // bounded title/snippet/url/diagnostic plus envelope metadata.
-  searchResponseMaxChars: 100000,
+  // Derived upper bound of one search envelope. Every string field is limited
+  // in code points; JSON escaping can use at most 6 chars per code point
+  // (\uXXXX for controls/lone surrogates), plus fixed structural overhead.
+  // 20 results × (2048 URL + 300 title + 400 snippet + metadata) +
+  // query/pending/engine errors ≈ 360k; 400000 is a documented safe bound.
+  searchResponseMaxChars: 400000,
 
   searchesPerTask: 3,
   sourceOpenAttemptsPerTask: 6,

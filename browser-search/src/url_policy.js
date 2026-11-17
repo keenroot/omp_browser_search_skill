@@ -145,5 +145,11 @@ export function assessUrl(raw) {
     return reject("unparseable numeric host");
   }
 
+  // Percent-encoding and IDNA can expand the input, so the normalised href
+  // itself must also fit the limit. An oversized address is rejected whole.
+  if (Array.from(parsed.href).length > LIMITS.urlMaxChars) {
+    return reject(`normalised URL longer than ${LIMITS.urlMaxChars} characters`);
+  }
+
   return { ok: true, url: parsed.href };
 }

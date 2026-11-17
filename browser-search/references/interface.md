@@ -223,7 +223,7 @@ await api.close({ taskId: "t_…" });
 | title / snippet / diagnostic / error message | 300 / 400 / 500 / 500 |
 | error code / extractionMethod | 64 / 100 |
 | абсолютный URL (search и read) | 2048 code points |
-| расчётный верхний предел одного search envelope | 100000 символов JSON |
+| расчётный верхний предел одного search envelope | 400000 символов JSON (UTF-16 code units) |
 | search-вызовы на task | 3 |
 | попытки открытия источника на task | 6, включая неуспешные |
 | snapshot / один фрагмент страницы | 24000 / 8000 code points |
@@ -235,7 +235,11 @@ await api.close({ taskId: "t_…" });
 | sources / snapshots / cursors / operations на task | 64 / 8 / 64 / 8 |
 
 Единицы: `durationMs` — миллисекунды; лимиты времени — секунды;
-`startedAt`/`finishedAt`/`expiresAt` — ISO UTC.
+`startedAt`/`finishedAt`/`expiresAt` — ISO UTC. Предел search envelope
+учитывает JSON-escaping: worst case ≤6 символов на code point
+(`\uXXXX` для control/lone surrogate), 20 результатов
+(URL 2048 + title 300 + snippet 400 + metadata), query 2000, error/pending
+поля и структурную обвязку; 400000 — документированная граница с запасом.
 
 ## Расход бюджета
 
@@ -285,14 +289,16 @@ await api.close({ taskId: "t_…" });
 literal loopback/private/link-local/reserved адресов, включая numeric-формы
 IPv4 (`127.1`, `2130706433`, hex/octal), `localhost`/`*.localhost`,
 `::1`, IPv4-mapped, ULA, link-local и multicast IPv6. `javascript:`,
-`file:`, `data:` и неизвестные схемы отклоняются. URL длиннее 2048 code
-points отклоняется целиком (`url=null`/`unresolved` с ограниченной
-диагностикой; для read — `invalid_source`), а не обрезается и не
-используется как адрес. Это относится и к `requestedUrl`/`observedUrl`,
-возвращённым reader-адаптером. Возвращаемый `url` нормализуется
-стандартным parser. Это проверка URL, а не резолвер: DNS rebinding
-разрешённого hostname не покрывается; адаптеры обязаны повторно применять
-`assessUrl` перед навигацией.
+`file:`, `data:` и неизвестные схемы отклоняются. Предел 2048 code points
+применяется и к входной строке, и к нормализованному `parsed.href`
+(percent-encoding/IDNA могут удлинить адрес). URL длиннее отклоняется
+целиком (`url=null`/`unresolved` с ограниченной диагностикой; для read —
+`invalid_source`), а не обрезается и не используется как адрес. Это
+относится и к `requestedUrl`/`observedUrl`, возвращённым
+reader-адаптером. Возвращаемый `url` нормализуется стандартным parser.
+Это проверка URL, а не резолвер: DNS rebinding разрешённого hostname не
+покрывается; адаптеры обязаны повторно применять `assessUrl` перед
+навигацией.
 
 ## Идентификаторы и provenance
 

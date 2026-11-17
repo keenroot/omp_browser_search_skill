@@ -7,6 +7,8 @@ import {
   readerStub,
 } from "../testing/helpers.js";
 import { LIMITS } from "../src/version.js";
+import { assessUrl } from "../src/url_policy.js";
+import { makeError } from "../src/errors.js";
 
 const emptyOutcome = () => ({ status: "empty", results: [] });
 
@@ -204,29 +206,80 @@ test("C01-R3 oversized URL is unusable and response size is bounded", async () =
   assert.ok(JSON.stringify(result).length < LIMITS.searchResponseMaxChars);
 });
 
-test("C01-R3 worst-case bounded search envelope stays under the documented limit", async () => {
+test("C01-R3 Unicode URL growth after normalisation is rejected", async () => {
+  const raw = "https://example.com/" + "я".repeat(1900);
+  const assessed = assessUrl(raw);
+  assert.equal(assessed.ok, false);
+  assert.equal(assessed.code, "invalid_source");
+
+  const engine = engineStub("duckduckgo", () => ({
+    status: "ok",
+    results: [{ title: "unicode", url: raw }],
+  }));
+  const { facade } = makeFacade({ engines: [engine], engineMode: "duckduckgo" });
+  const result = await facade.search({ query: "q" });
+  assert.equal(result.results[0].url, null);
+  assert.equal(result.results[0].urlStatus, "unresolved");
+  assert.equal(Array.from(result.results[0].diagnosticHref).length, LIMITS.diagnosticMaxChars);
+  assert.ok(JSON.stringify(result).length < LIMITS.searchResponseMaxChars);
+});
+
+test("C01-R3 error fallback always obeys message and code limits", () => {
+  const empty = makeError("c".repeat(100_000), "");
+  assert.equal(empty.code.length, LIMITS.errorCodeMaxChars);
+  assert.equal(empty.message.length, LIMITS.errorCodeMaxChars);
+
+  const spaces = makeError("c".repeat(100_000), "   ");
+  assert.equal(spaces.message.length, LIMITS.errorCodeMaxChars);
+
+  const missing = makeError("x", undefined);
+  assert.equal(missing.message, "x");
+
+  const both = makeError("c".repeat(100_000), "m".repeat(100_000));
+  assert.equal(both.code.length, LIMITS.errorCodeMaxChars);
+  assert.equal(both.message.length, LIMITS.errorMessageMaxChars);
+});
+
+test("C01-R3 worst-case escaped search envelope stays under the documented limit", async () => {
   function longUrl(index) {
     const prefix = `https://example.com/${index}?q=`;
     return prefix + "x".repeat(LIMITS.urlMaxChars - prefix.length);
   }
   function engineResults(engine) {
     return Array.from({ length: LIMITS.limitPerEngineMax }, (_, index) => ({
-      title: `${engine} ${index} ` + "t".repeat(LIMITS.titleMaxChars),
-      snippet: "s".repeat(LIMITS.snippetMaxChars),
+      title: "\u0000".repeat(LIMITS.titleMaxChars),
+      snippet: "\u0000".repeat(LIMITS.snippetMaxChars),
       url: longUrl(`${engine}-${index}`),
     }));
   }
   const ddg = engineStub("duckduckgo", () => ({ status: "ok", results: engineResults("d") }));
   const google = engineStub("google", () => ({ status: "ok", results: engineResults("g") }));
   const { facade } = makeFacade({ engines: [ddg, google] });
-  const result = await facade.search({ query: "q", limitPerEngine: 10 });
+  const query = "\u0000".repeat(LIMITS.queryMaxChars);
+  const result = await facade.search({ query, limitPerEngine: 10 });
 
   assert.equal(result.results.length, 20);
   for (const item of result.results) {
     assert.equal(Array.from(item.url).length, LIMITS.urlMaxChars);
   }
+  assert.equal(Array.from(result.query).length, LIMITS.queryMaxChars);
   assert.ok(JSON.stringify(result).length < LIMITS.searchResponseMaxChars);
-  assert.ok(JSON.stringify(result).length < 100_000);
+});
+
+test("C01-R3 escaped pending metadata stays under the documented limit", async () => {
+  const engine = engineStub("duckduckgo", () => ({
+    status: "needs_user_action",
+    pending: {
+      reason: "\u0000".repeat(LIMITS.diagnosticMaxChars),
+      instruction: "\u0000".repeat(LIMITS.diagnosticMaxChars),
+    },
+    pendingState: {},
+  }));
+  const { facade } = makeFacade({ engines: [engine], engineMode: "duckduckgo" });
+  const query = "\u0000".repeat(LIMITS.queryMaxChars);
+  const paused = await facade.search({ query });
+  assert.equal(paused.status, "needs_user_action");
+  assert.ok(JSON.stringify(paused).length < LIMITS.searchResponseMaxChars);
 });
 
 test("C01-R3 long URLs from the reader and long machine codes are bounded", async () => {
