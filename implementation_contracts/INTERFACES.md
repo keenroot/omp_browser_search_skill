@@ -61,6 +61,8 @@ budget: { remainingSearches, remainingReads, remainingTextChars }
 
 ## Ручная пауза
 
+Видимая вкладка может открываться с начала task по `DECISION_01_VISIBLE_GPU.md`; переключение hidden → visible не является условием интерфейса. Challenge не перезапускается автоматически. По завершении task закрываются собственные вкладки; GPU-режим определяется проверкой поддерживаемого запуска, а не непроверенным полем browser.open.
+
 `status=needs_user_action` дополняется `pending: {operationId, phase, reason, instruction, expiresAt}`. Phase — `search` или `read`; reason описывает реальную причину. OperationId совпадает с внешним envelope.
 
 В task одна ожидающая операция. При паузе поиска `both` следующие движки имеют `not_attempted`; после resume выполняется только незавершённая часть. Уже полученные данные сохраняются. Операции search/read того же task до resume/close возвращают `operation_pending`.
