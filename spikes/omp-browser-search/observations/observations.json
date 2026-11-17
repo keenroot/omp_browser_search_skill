@@ -1,11 +1,12 @@
 {
-  "observedAt": "2026-11-16 (S00-S06, S07 v1) и 2026-11-17 (повторные проверки R1-R4)",
+  "observedAt": "2026-11-16 (S00-S06, S07 v1), 2026-11-17 (повторные раунды по R1-R4 и R1/R5/R6)",
   "environment": {
     "omp": "18.21.0",
     "chromium": "Chrome for Testing 150.0.7871.24 (~/.omp/puppeteer/chrome/linux-150.0.7871.24)",
     "managedChromiumMode": "headless hidden shared (default); headed visible shared (headed:true) — разные браузер-процессы с разными профилями",
     "region": "DE (немецкий Google, «Google Suche»)",
-    "queryFingerprint": { "length": 28, "sum": 2899, "method": "сумма code points (codePointAt); текст запроса не публикуется" }
+    "queryFingerprint": { "length": 28, "sum": 2899, "method": "сумма code points (codePointAt); текст запроса не публикуется" },
+    "probeQueryFingerprint": { "length": 29, "sum": 2902, "method": "сумма code points; запрос пробы /goto (2-й раунд); текст не публикуется" }
   },
   "google": {
     "requestedUrl": "https://www.google.com/search?q=<query>",
@@ -17,25 +18,25 @@
       "language": "de",
       "buttons": ["Alle ablehnen", "Alle akzeptieren", "Weitere Optionen"],
       "action": "клик «Alle ablehnen» (reject-all, однозначно распознано)",
-      "cookiePersistence": "cookie consent сохраняется в shared-профиле managed Chromium: при повторных открытиях экрана нет (проверено дважды)"
+      "cookiePersistence": "cookie consent сохраняется в shared-профиле managed Chromium: при повторных открытиях экрана нет (проверено трижды, включая повторный раунд)"
     },
     "organicResults": {
       "containerClass_div_g": 0,
       "h3Total": 10,
-      "note": "layout 2026: div.g не используется; органические результаты — h3 вне div.g; первый h3 — ответ AI-режима",
-      "aiOverview": "присутствует ('KI-Modus' / 'Übersicht mit KI')"
+      "note": "layout 2026: div.g не используется; органические результаты — h3 вне div.g; первый h3 — ответ AI-режима"
     },
     "resultLinks": {
       "pattern": "https://www.google.com/goto?url=<opaquetoken>",
       "plaintextUrlInHref": false,
+      "hrefTargetAttribute": "",
+      "hrefTargetNote": "без target=_blank; проверено в повторном раунде",
       "redirectResolution": "follow одного /goto → https://www.selenium.dev/ (title «Selenium», ~3000 символов текста)",
       "tokenResolutionWithoutNavigation": {
         "fetchManualRedirect": "status 0, type opaqueredirect, Location null (Fetch-спецификация прячет заголовки manual 3xx)",
         "fetchFollowNoCors": "type opaque, r.url = ''",
         "xhrOnError": "responseURL = ''",
-        "conclusion": "opaque-токен разрешается только топ-левел навигацией (чтение tab.url() после navigation)"
-      },
-      "implication": "адаптер Google обязан разрешать URL навигацией; href — непрозрачный токен"
+        "conclusion": "без навигации назначение не читается; в повторном раунде добавлено: назначение читается из request log пробной топ-левел навигации (запись заблокированного document-запроса)"
+      }
     },
     "publicPageRead": { "finalUrl": "https://www.selenium.dev/", "title": "Selenium", "textLength": 2998 },
     "subresourceHostsObserved": {
@@ -64,21 +65,33 @@
   },
   "readerPolicy": {
     "mechanism": {
-      "observationSource": "tab.requests() (request log вкладки; поле failureText различает policy-аборт и сетевую ошибку); CDP-сессия в tab.run (page.createCDPSession) работает как альтернатива: Network.*, Target.getTargets/closeTarget; page.on('request'/'requestfailed'/'response') внутри run НЕ срабатывают (проверено: 0 событий); fetch в теле run — fetch Bun-хоста, не страницы (CDP-событий от него нет)",
+      "observationSource": "tab.requests() (request log вкладки; поле failureText различает policy-аборт и сетевую ошибку); CDP-сессия в tab.run (page.createCDPSession) работает как альтернатива: Network.*, Target.getTargets/closeTarget (TargetInfo содержит openerId); page.on('request'/'requestfailed'/'response') внутри run НЕ срабатывают (проверено: 0 событий); fetch в теле run — fetch Bun-хоста, не страницы (CDP-событий от него нет)",
       "controlA_noPolicy": {
         "loopback_127_0_0_1_45671": "fetch ERR; failureText net::ERR_CONNECTION_REFUSED (запрос вышел на loopback; порт 45671 вне bad-port списка, на loopback ничего не слушало — проверено ss до тестов; реальные внутренние сервисы не затрагивались)",
-        "external_httpbin": "fetch 200 (запрос вышел наружу)"
+        "external_httpbin": "fetch opaque ok-0 (status маскируется no-cors); log: s:200, ok:true + артефакт failureText net::ERR_ABORTED в той же записи (запрос завершён, ответ получен)"
       },
       "controlB_allowedDomains_example_com": {
-        "loopback_127_0_0_1_45671": "fetch ERR; failureText blocked by allowed_domains (policy-аборт; не bad-port, не CORS)",
-        "external_httpbin": "fetch ERR; failureText blocked by allowed_domains",
+        "loopback_127_0_0_1_45671": "fetch ERR; failureText blocked by allowed_domains (policy-аборт до ответа, без status; не bad-port, не CORS)",
+        "external_httpbin": "fetch ERR; failureText blocked by allowed_domains (без status)",
         "allowed_example_com": "fetch 200 basic"
       },
-      "conclusion": "отказ при allowed_domains — именно policy-аборт: тот же URL без политики уходит (REFUSED/200), с политикой — различимый failureText"
+      "rerunNote": "A/B переисполнена в повторном раунде как одна исполняемая ячейка (runbook S07.1) — результат тот же",
+      "conclusion": "отказ при allowed_domains — именно policy-аборт: тот же URL без политики уходит (REFUSED/ответ 200), с политикой — различимый failureText без status"
     },
     "redirects": {
-      "allowedToForbidden": "вкладка allowed_domains [httpbin.org], goto httpbin.org/redirect-to?url=example.com&status_code=302 → log: httpbin 302 ok, example.com → blocked by allowed_domains; goto бросает net::ERR_BLOCKED_BY_CLIENT, вкладка остаётся на about:blank — назначение redirect покрывается политикой",
+      "allowedToForbidden": "вкладка allowed_domains [httpbin.org], goto httpbin.org/redirect-to?url=example.com&status_code=302 → log: httpbin 302 ok (document), example.com → blocked by allowed_domains (document, без status); goto бросает net::ERR_BLOCKED_BY_CLIENT; вкладка кончает на chrome-error://chromewebdata/ (предыдущий документ не сохраняется; переверифицировано в повторном раунде, runbook S07.2)",
       "topLevelFinalUrl": "https://google.com → https://www.google.com/ (финальный URL наблюдается)"
+    },
+    "gotoProbeStrictAllowlist": {
+      "note": "ключевая проверка reader-policy (runbook S07.3): вкладка-поиск allowed_domains [google.com, www.google.com], топ-левел tab.goto(opaque /goto-токен) из organic-ссылки (target:'')",
+      "log": "www.google.com/goto… 302 ok (document) → назначение https://pptr.dev/api/… blocked by allowed_domains (document, без status — аборт до доставки)",
+      "navErr": "net::ERR_BLOCKED_BY_CLIENT",
+      "finalUrl": "chrome-error://chromewebdata/ (проба потребляет страницу поиска — для следующей ссылки ре-навигация на search-URL)",
+      "facts": [
+        "document-запрос пробной навигации уходит только на хост движка (разрешён)",
+        "назначение redirect проверяется политикой до доставки: содержимое не загружалось, скрипты не исполнялись",
+        "назначение полностью читается из request log без доставки документа"
+      ]
     },
     "schemes": {
       "javascript_goto": "net::ERR_ABORTED — заблокировано",
@@ -88,11 +101,12 @@
     "popups": {
       "method": "diff CDP Target.getTargets (type=page) до/после кликов в fixture popup.html",
       "target_blank": "создаёт новый page-target (diff +1)",
-      "window_open_named": "при повторном клике с тем же именем нового target не появилось (переиспользование именованного окна — правдоподобно, не подтверждено)",
+      "window_open_named": "создаёт новый page-target (повторный раунд; повторное window.open с тем же именем переиспользует именованное окно — правдоподобно, не подтверждено как факт)",
       "trackedInBrowserTabs": false,
       "browserTargetsApi": "существует (сериализуемая проекция ограничена _targetId)",
       "dataPopupContentReadable": false,
-      "cleanup": "browser.close их не закрывает (не проверено, что закрывает); очистка — CDP Target.closeTarget"
+      "ownership": "CDP TargetInfo содержит openerId: у обоих попапов из fixture openerId == targetId своей вкладки (из browser.tabs()) — ownership доказан (повторный раунд)",
+      "cleanup": "browser.close их не закрывает (не проверено, что закрывает); закрыты только targets с openerId === myId через CDP Target.closeTarget (оба success:true); посторонняя управляемая вкладка-контроль (example.org) сохранилась (url/title без изменений). Правило: закрывать только по доказанному openerId; по пустому URL — нельзя; без openerId — не закрывать (runbook S07.4)"
     },
     "downloads": {
       "verified": "downloads dir из open-опции принимает файл (spike-download.txt, 16 B, содержимое совпало); результат waitForDownload — объект с suggestedFilename: string (не Puppeteer API)",
@@ -100,31 +114,35 @@
     },
     "threats": {
       "actuallyBlocked": [
-        "cross-host subresource requests (allowed_domains; failureText blocked by allowed_domains)",
-        "private-network subresource до отправки (тот же failureText; контроль: без политики запрос уходит)",
-        "top-level navigation к недопустимому хосту (allowed_domains; ERR_BLOCKED_BY_CLIENT)",
-        "назначение redirect с разрешённого хоста на недопустимый (allowed_domains)",
+        "cross-host subresource requests (allowed_domains; failureText blocked by allowed_domains, без status — до отправки)",
+        "запросы к хостам вне allowed_domains, в т.ч. loopback-адрес (тот же failureText; контроль: без политики запрос выходит; проверено на 127.0.0.1:45671 — свободный порт)",
+        "top-level navigation к недопустимому хосту (allowed_domains; ERR_BLOCKED_BY_CLIENT; вкладка кончает на chrome-error://chromewebdata/)",
+        "назначение redirect с разрешённого хоста на недопустимый (allowed_domains; проверено httpbin и Google /goto — назначение блокируется до доставки)",
         "javascript: navigation"
       ],
-      "remaining": [
+      "notCovered": [
+        "DNS rebinding: разрешённый hostname, резолвящийся в приватный адрес (hostname-based политика; доки: not a sandbox; отдельная проверка NOT_RUN)",
         "file: navigation (allowed_domains не покрывает) — scheme-политика доменного слоя",
         "data: URL",
-        "new windows/popups: создаются, не блокируются, не в browser.tabs(), cleanup не закрывает",
-        "downloads: изолируются в каталог вкладки, не блокируются",
-        "exfiltration на разрешённый хост и DNS rebinding (allowed_domains — «not a sandbox» по докам)",
-        "вкладка-поиск со строгим allowlist теряет под-ресурсы движка (наблюдаемые хосты: *.gstatic.com, googletagmanager.com, googleadservices.com, ep1.adtrafficquality.google; полный набор — этап 04)"
+        "new windows/popups: создаются, не блокируются, не в browser.tabs(); ownership доказуем по openerId, cleanup — только по нему",
+        "exfiltration страницы-результата на разрешённый для неё хост (хост назначения по построению разрешён)",
+        "JS-попапы из недоверенной страницы-результата (скил использует tab.goto, не клики; отдельная проверка NOT_RUN)",
+        "downloads: изолируются в каталог вкладки, не блокируются"
       ]
     },
     "minimalReaderPolicyProposal": {
-      "status": "предложение для решения этапа 01/02; механизмы проверены",
+      "status": "предложение для решения этапа 01/02; цепочка проверена в повторном раунде",
       "domainLayer": "в open/goto попадают только https: URL, собранные скилом; file:/data:/javascript: не доходят до навигации (сеть-слой их не блокирует — проверено)",
-      "networkLayer": "allowed_domains абортирует subresource и top-level navigation к чужим хостам, включая назначения redirect; private-network — до отправки",
-      "searchTab": "либо без allowlist (страница — инфраструктура движка), либо с полным набором хостов движка (строгой парой [google.com, www.google.com] проверено: ядро работает, шрифты/JS/CSS/ads теряются)",
-      "resultTab": {
-        "A": "навигация без allowlist (URL задаёт скил после разрешения); cross-host exfiltration страницы-результата не защищена",
-        "B": "разрешение токена навигацией-пробой (чтение tab.url(); единственный проверенный способ), затем вкладка с allowed_domains=[хост результата (+www)] и повторная навигация; subresource exfiltration блокируется; цена — двойная навигация",
-        "notCoveredByEither": "exfiltration на разрешённый хост, DNS rebinding, untracked попапы, downloads"
-      }
+      "networkLayer": "allowed_domains абортирует subresource и top-level navigation к хостам вне списка, включая назначения redirect; проверенное исключение — запросы к хостам вне allowed_domains (в т.ч. loopback) прерываются до отправки; разрешённый hostname → приватный IP (DNS rebinding) не покрывается (not a sandbox)",
+      "searchTab": "строгий allowlist хостов движка проверен: ядро результатов работает, cross-host под-ресурсы блокируются (наблюдаемые хосты: *.gstatic.com, googletagmanager.com, googleadservices.com, ep1.adtrafficquality.google; полный набор — этап 04)",
+      "linkResolutionChain": [
+        "1. вкладка-поиск со строгим allowlist движка",
+        "2. проба: топ-левел tab.goto(opaque-токен) — document-запрос на хост движка; 302-назначение проверяется до доставки; недопустимое назначение блокируется (содержимое не загружается); назначение читается из request log",
+        "3. проба потребляет страницу поиска (chrome-error://chromewebdata/) — ре-навигация на search-URL перед следующей пробой",
+        "4. вкладка-результат: allowed_domains=[хост назначения (+www)], навигация на разрешённый URL из log; cross-host под-ресурсы назначения блокируются (механизм проверен)"
+      ],
+      "residualRisks": "DNS rebinding разрешённых hostnames; exfiltration на разрешённый хост; untracked попапы (JS из страницы-результата — NOT_RUN); downloads — принятие рисков — решение этапа 01/02",
+      "rejectedAlternative": "навигация на результат без allowlist не рекомендуется: первая навигация на недоверенный хост осталась бы без сетевой защиты"
     }
   }
 }

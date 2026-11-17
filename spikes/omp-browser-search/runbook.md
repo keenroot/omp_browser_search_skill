@@ -1,12 +1,15 @@
-# Runbook контракта 00: точная последовательность вызовов OMP (S00–S05)
+# Runbook контракта 00: точная последовательность вызовов OMP (S00–S05 + S07 по R1/R5/R6)
 
 Все вызовы — инструмент `eval`, `language: "js"`. Среда: OMP 18.21.0, JS-ядро — bundled Bun 1.4.4,
 managed Chromium = Chrome for Testing 150.0.7871.24 (`~/.omp/puppeteer/chrome/linux-150.0.7871.24`),
 графический дисплей (для headed-шагов). cwd сессии — корень workspace.
 
+Блоки подписаны: **исполняемая ячейка** — код запускается как одна Eval-ячейка (в этом раунде выполнялся,
+результат указан под блоком); **фрагмент** — иллюстрация, требующая контекста (не запускается автономно).
+
 Файлы: `spikes/omp-browser-search/bootstrap.js`, `spikes/omp-browser-search/spike-lib/lib.js`,
-`spikes/omp-browser-search/fixtures/manual-pause.html`. Для S00 — копия bootstrap+lib в
-`/tmp/<trace>/` (вне cwd):
+`spikes/omp-browser-search/fixtures/{manual-pause.html,popup.html,download.html,spike-payload.txt}`.
+Для S00 — копия bootstrap+lib в `/tmp/<trace>/` (вне cwd):
 
 ```bash
 mkdir -p /tmp/<trace>/spike-lib
@@ -16,20 +19,22 @@ cp spikes/omp-browser-search/spike-lib/lib.js /tmp/<trace>/spike-lib/
 
 ## S00 — загрузчик (2 вызова)
 
-1. `eval {language:"js", reset:true, code: "%load /tmp/<trace>/bootstrap.js"}`
+1. `eval {language:"js", reset:true, code: "%load /tmp/<trace>/bootstrap.js"}` (исполняемая ячейка)
    → `{"ok":true,"lib":"00.1"}`. `reset:true` имитирует свежее ядро (в реальной новой сессии reset не нужен).
    Ключевой факт: `./spike-lib/lib.js` разрешается от каталога скрипта, а не от cwd
    (в cwd `spike-lib/` нет — проверено `fs.existsSync`).
-2. Проверка facade в следующем вызове (ядро живо, состояние сохранено):
+2. Проверка facade в следующем вызове (ядро живо, состояние сохранено) (исполняемая ячейка):
    ```js
    const f = globalThis.__spike;
    print({ lib: f.libVersion, fp: f.fingerprint("тест"), echo: f.echoData({n:1}) });
    ```
-   → `{ lib: "00.1", fp: {length:4, sum:...}, echo: {roundtrip:{n:1}} }`.
+   → `{ lib: "00.1", fp: {length:4, sum:716}, echo: {roundtrip:{n:1}} }`.
+   Примечание (повторный раунд): `%load` работает и с абсолютным путём внутри workspace
+   (`%load <root>/spikes/omp-browser-search/bootstrap.js` → `{"ok":true,"lib":"00.1"}`).
 
 ## S01 — managed Chromium (2 вызова)
 
-1.
+1. (Исполняемая ячейка)
    ```js
    const tab = await browser.open({ name: "spike01", app: "chromium", url: "https://example.com", wait_until: "load", timeout: 90 });
    print({ title: await tab.title(), url: await tab.url(),
@@ -38,7 +43,7 @@ cp spikes/omp-browser-search/spike-lib/lib.js /tmp/<trace>/spike-lib/
    ```
    → строка open: `Opened tab "spike01" on headless browser (hidden, shared)`; title `Example Domain`;
    UA содержит `Chrome/150`; в `tabs()` — `kind:"headless"`.
-2. `await browser.close({ name: "spike01" }); print(await browser.tabs());` → `Released managed tab "spike01"`, `[]`.
+2. (Исполняемая ячейка) `await browser.close({ name: "spike01" }); print(await browser.tabs());` → `Released managed tab "spike01"`, `[]`.
 
 ## S02 — строки, структурированный возврат, границы (1–2 вызова)
 
@@ -183,72 +188,153 @@ challenge, в этой среде нельзя.** Поддерживаемого
 Не воспроизведено live (документировано): отмена (user-interrupt) вызова; crash renderer
 («fails at once and recycles the worker ... reloads the page»); idle-close 1800 s; freeze at turn settle.
 
-## S07 (повторные проверки по R1) — сеть-политика A/B, redirect, popup
+## S07 (повторные проверки по R1/R5/R6) — сеть-политика, redirect, /goto-проба, popup
 
 Механизм наблюдения — `tab.requests()` (request log вкладки; `failureText` различает policy-аборт и сетевую
-ошибку). Целевой loopback: `127.0.0.1:45671` — порт вне bad-port списка Fetch, до тестов проверено
-`ss -tlnp` (на loopback на этом порту ничего не слушало) → реальные внутренние сервисы не затрагивались.
+ошибку). Целевой loopback: `127.0.0.1:45671` — порт вне bad-port списка Fetch, до тестов `ss -tlnp` показал,
+что на loopback на этом порту ничего не слушается → реальные внутренние сервисы не затрагивались.
+`<query>` — нейтральный технический запрос (текст не публикуется; отпечаток пробы 2-го раунда: len 29, sum 2902 —
+сумма code points).
 
+### S07.1 A/B: policy-аборт vs сетевая ошибка (исполняемая ячейка; выполнена 2026-11-17)
 ```js
-// A: без политики (вкладка на https://example.com)
-const A = await tabA.run(async ({ tab, page }) => {
-  const f = async (u) => page.evaluate(async (url) => {
-    try { const r = await fetch(url, { mode: "no-cors" }); return "ok-" + r.status; } catch (e) { return "ERR"; }
-  }, u);
-  const loopA = await f("http://127.0.0.1:45671/");
-  const extA  = await f("https://httpbin.org/ip");
+const openOpts = { app: "chromium", wait_until: "load", timeout: 60 };
+const tabA = await browser.open({ ...openOpts, name: "spike20a", url: "https://example.com" });
+const tabB = await browser.open({ ...openOpts, name: "spike20b", url: "https://example.com",
+  allowed_domains: ["example.com", "www.example.com"] });
+const f = (tab, u) => tab.evaluate(async (url) => {
+  try { const r = await fetch(url, { mode: "no-cors" }); return "ok-" + r.status; }
+  catch (e) { return "ERR"; }
+}, u);
+const out = { A: {}, B: {} };
+out.A.loop = await f(tabA, "http://127.0.0.1:45671/");
+out.B.loop = await f(tabB, "http://127.0.0.1:45671/");
+out.A.ext = await f(tabA, "https://httpbin.org/ip");
+out.B.ext = await f(tabB, "https://httpbin.org/ip");
+out.B.allowed = await f(tabB, "https://example.com/");
+await new Promise(r => setTimeout(r, 500));
+const log = (tab) => tab.run(async ({ tab: t }) => (await t.requests())
+  .map(r => ({ u: r.url, s: r.status, f: r.failureText || null })), { timeout: 30 });
+out.logA = await log(tabA);
+out.logB = await log(tabB);
+print(JSON.stringify(out, null, 1));
+await browser.close({ name: "spike20a" });
+await browser.close({ name: "spike20b" });
+print("CLEANUP:", JSON.stringify(await browser.tabs()));
+```
+Фактические результаты: A: `loop:"ERR"` (log: `net::ERR_CONNECTION_REFUSED` — запрос вышел на loopback,
+никто не слушает), `ext:"ok-0"` (no-cors → opaque, status маскируется в ответе страницы; log: `s:200, ok:true` —
+ответ получен; в той же записи log также `failureText: net::ERR_ABORTED` — артефакт no-cors fetch, запрос завершён).
+B: `loop:"ERR"` (log: `blocked by allowed_domains`, без status — аборт до ответа), `ext:"ERR"`
+(log: `blocked by allowed_domains`), `allowed:"ok-200"` (разрешённый хост). Вывод: отказ при `allowed_domains` —
+policy-аборт, различимый от сетевой ошибки и CORS (контроль без политики для тех же URL: запрос уходит / ответ
+приходит). Cleanup: `[]`.
+
+### S07.2 Redirect с разрешённого хоста на запрещённое назначение (исполняемая ячейка; выполнена 2026-11-17)
+```js
+const rt = await browser.open({ name: "spike21", app: "chromium", url: "about:blank", wait_until: "load", timeout: 30, allowed_domains: ["httpbin.org"] });
+const out = await rt.run(async ({ tab }) => {
+  let navErr = null;
+  try { await tab.goto("https://httpbin.org/redirect-to?url=https%3A%2F%2Fexample.com%2F&status_code=302", { timeout: 45 }); }
+  catch (e) { navErr = String(e.message || e).slice(0, 160); }
   await new Promise(r => setTimeout(r, 500));
-  return { loopA, extA, log: (await tab.requests()).map(r => ({ u: r.url, s: r.status, f: r.failureText })) };
+  const log = (await tab.requests()).map(r => ({ u: r.url, s: r.status, f: r.failureText || null, t: r.resourceType }));
+  return { navErr, finalUrl: tab.url(), log };
 }, { timeout: 120 });
-// B: та же страница, allowed_domains ["example.com","www.example.com"] — те же URL + разрешённый
-const B = await tabB.run(async ({ tab, page }) => { /* то же, плюс f("https://example.com/") */ };
+out.managedUrl = (await browser.tabs()).find(t => t.name === "spike21")?.url;
+print(JSON.stringify(out, null, 1));
+await browser.close({ name: "spike21" });
+print("CLEANUP:", JSON.stringify(await browser.tabs()));
 ```
-Фактические результаты: A: loop → `ERR` + log `net::ERR_CONNECTION_REFUSED` (запрос вышел на loopback),
-ext → 200 (запрос вышел наружу). B: loop → `ERR` + log `blocked by allowed_domains`; ext → `ERR` +
-`blocked by allowed_domains`; example.com → 200. Вывод: отказ при `allowed_domains` — policy-аборт
-(различимый текст; контроль без политики для тех же URL показывает уходящий/успешный запрос).
+Фактические результаты: `navErr: net::ERR_BLOCKED_BY_CLIENT`; log: httpbin `302 ok` (document), затем
+`https://example.com/` → `blocked by allowed_domains` (document, без status — аборт до доставки); вкладка
+кончает на `chrome-error://chromewebdata/` (предыдущий документ не сохраняется). Назначение redirect
+покрывается политикой. Примечание: шаги после open группировать в один `tab.run` — отдельные вызовы могут
+столкнуться с `Tab "…" is busy: another call on this tab is still running`, пока навигация оседает.
 
+### S07.3 Google /goto: проба opaque-ссылки под строгим allowlist (исполняемая ячейка; выполнена 2026-11-17)
 ```js
-// redirect с разрешённого хоста на запрещённое назначение
-const rt = await browser.open({ name: "spike16", app: "chromium", url: "about:blank", timeout: 30, allowed_domains: ["httpbin.org"] });
-await rt.goto("https://httpbin.org/redirect-to?url=https%3A%2F%2Fexample.com%2F&status_code=302", { timeout: 45 });
+const q = "<query>"; // нейтральный технический запрос; отпечаток: len 29, sum 2902 (сумма code points)
+const g = await browser.open({ name: "spike23", app: "chromium",
+  url: "https://www.google.com/search?q=" + encodeURIComponent(q),
+  wait_until: "load", timeout: 90, allowed_domains: ["google.com", "www.google.com"] });
+const pre = await g.run(async ({ tab }) => await tab.evaluate(() => {
+  const a = document.querySelector('a[href*="/goto?"]');
+  return { h3: document.querySelectorAll("h3").length, href: a ? a.href : null, target: a ? a.target : null };
+}), { timeout: 60 });
+const probe = await g.run(async ({ tab }, href) => {
+  let navErr = null;
+  try { await tab.goto(href, { timeout: 45 }); }
+  catch (e) { navErr = String(e.message || e).slice(0, 200); }
+  await new Promise(r => setTimeout(r, 1000));
+  const log = (await tab.requests()).filter(r => r.resourceType === "document" || r.failureText)
+    .map(r => ({ u: r.url.length > 140 ? r.url.slice(0, 120) + "…" : r.url, s: r.status, f: r.failureText || null, t: r.resourceType }));
+  return { navErr, finalUrl: tab.url(), log };
+}, { timeout: 120, args: [pre.href] });
+print(JSON.stringify({ pre: { h3: pre.h3, target: pre.target, hrefLen: pre.href?.length }, probe }, null, 1));
+await browser.close({ name: "spike23" });
+print("CLEANUP:", JSON.stringify(await browser.tabs()));
 ```
-→ `net::ERR_BLOCKED_BY_CLIENT`, вкладка на `about:blank`; log: httpbin `302 ok`, затем `example.com` →
-`blocked by allowed_domains` — назначение redirect покрывается политикой.
+Фактические результаты: поиск загружается (10 h3; consent повторно не показывается — cookie в shared-профиле).
+Organic-ссылка: `target:""` (без `_blank`), href = opaque `/goto?url=<token>` (244 символа).
+Проба `tab.goto(href)`: log — `www.google.com/goto…` `302 ok` (document), затем **назначение**
+`https://pptr.dev/api/…` → `blocked by allowed_domains` (document, без status — аборт до доставки);
+`navErr: net::ERR_BLOCKED_BY_CLIENT`; `finalUrl: chrome-error://chromewebdata/` — проба потребляет страницу
+поиска (для следующей ссылки нужна ре-навигация на search-URL). Содержимое назначения не загружалось
+(скрипты не исполнялись); назначение читается из request log без доставки документа.
 
+### S07.4 Popup: ownership через openerId + scoped cleanup + контроль (исполняемая ячейка; выполнена 2026-11-17)
 ```js
-// popup: diff CDP Target.getTargets до/после кликов (fixture popup.html)
+const ctrl = await browser.open({ name: "spike24-ctrl", app: "chromium", url: "https://example.org/", wait_until: "load", timeout: 60 });
+const pop = await browser.open({ name: "spike24", app: "chromium", url: "file://<abs path>/spikes/omp-browser-search/fixtures/popup.html", wait_until: "load", timeout: 60 });
+const tabs0 = await browser.tabs();
+const myId = tabs0.find(t => t.name === "spike24").targetId;
 const snap = () => pop.run(async ({ page }) => {
   const cdp = await page.createCDPSession();
   const { targetInfos } = await cdp.send("Target.getTargets");
-  return targetInfos.filter(t => t.type === "page").map(t => t.targetId.slice(0, 8) + "|" + (t.url || "(empty)"));
+  return targetInfos.map(t => ({ targetId: t.targetId, type: t.type, url: t.url, title: t.title,
+    openerId: t.openerId ?? null, browserContextId: t.browserContextId ?? null, attached: t.attached ?? null }));
 }, { timeout: 30 });
 const before = await snap();
-await pop.click("#winopen"); await new Promise(r => setTimeout(r, 2000));
-const afterWinOpen = await snap();
-await pop.click("#blank");   await new Promise(r => setTimeout(r, 2000));
-const afterBlank = await snap();
+await pop.click("#winopen"); await new Promise(r => setTimeout(r, 1500));
+const mid = await snap();
+await pop.click("#blank");   await new Promise(r => setTimeout(r, 1500));
+const after = await snap();
+const ids = (a) => new Set(a.map(t => t.targetId));
+const newTargets = [...mid.filter(t => !ids(before).has(t.targetId)), ...after.filter(t => !ids(mid).has(t.targetId))];
+const closeIds = newTargets.filter(t => t.openerId === myId).map(t => t.targetId); // только с доказанным opener
+for (const id of closeIds) {
+  await pop.run(async ({ page }, id) => { const cdp = await page.createCDPSession(); return cdp.send("Target.closeTarget", { targetId: id }); }, { timeout: 30, args: [id] });
+}
+await new Promise(r => setTimeout(r, 1000));
+const final = await snap();
+const check = { popupGone: closeIds.every(id => !final.some(t => t.targetId === id)),
+  tabsAfter: await browser.tabs() };
+print(JSON.stringify({ newTargets, closeIds, check }, null, 1));
+await browser.close({ name: "spike24" });
+await browser.close({ name: "spike24-ctrl" });
+print("CLEANUP:", JSON.stringify(await browser.tabs()));
 ```
-Фактические результаты: клик `_blank` → +1 новый page-target; повторный `window.open` с тем же именем →
-нового target не появилось (переиспользование именованного окна — правдоподобно, не подтверждено).
-Popup-targetы отсутствуют в `browser.tabs()` (managed-список); `browser.targets()` существует
-(сериализуемая проекция ограничена `_targetId`); содержимое data:-попапов из target-list не читается.
-Очистка неуправляемых target'ов: CDP `Target.closeTarget` по каждому `type:"page"` с пустым url.
+Фактические результаты: `#winopen` (`window.open` с именем) и `#blank` (`target="_blank"`) создали по одному
+page-target; у обоих `openerId == myId` (targetId своей вкладки из `browser.tabs()`) — ownership доказан;
+оба закрыты `Target.closeTarget` (`success:true`), `popupGone:true`. Посторонняя управляемая вкладка
+`spike24-ctrl` (example.org) сохранилась (url/title без изменений); `browser.tabs()` после cleanup — `[]`.
+Правило cleanup: закрывать только targets с `openerId === myId`; закрывать target по пустому URL нельзя
+(в shared-браузере пустой URL не доказывает принадлежность); если openerId недоступен — не закрывать.
 
+### S07.5 Разрешение opaque-токена из страницы без навигации (фрагмент; механизм проверен ранним прогоном, в 2-м раунде не повторено)
+Контекст: живая вкладка на странице поиска БЕЗ `allowed_domains`, на странице есть `a[href*="/goto?"]`.
 ```js
-// Google /goto под строгим allowlist + разрешение opaque-токена
-// вкладка: https://www.google.com/search?q=... c allowed_domains ["google.com","www.google.com"]
-await g.run(async ({ tab }) => { await tab.click('a[href*="/goto?"]', { timeout: 20 }); }, { timeout: 60 });
-// → URL не изменился, в tab.requests() нет нового document-запроса
-// разрешение токена из страницы (без allowlist):
-await g2.evaluate(async () => {
+const res = await g2.evaluate(async () => {
   const a = document.querySelector('a[href*="/goto?"]');
-  const manual = await fetch(a.href, { redirect: "manual" });   // → status 0, type "opaqueredirect", Location null
-  const follow = await fetch(a.href, { mode: "no-cors" });      // → type "opaque", r.url === ""
-  const xhr = await new Promise(res => { const x = new XMLHttpRequest(); x.open("GET", a.href); x.onload = () => res(x); x.onerror = () => res(x); x.ontimeout = () => res(x); x.timeout = 20000; x.send(); });
-  return { xhrOn: xhr.status, responseURL: xhr.responseURL };   // → onerror, responseURL ""
+  const manual = await fetch(a.href, { redirect: "manual" });   // → status 0, type "opaqueredirect", Location не читается
+  const follow = await fetch(a.href, { mode: "no-cors" });      // → type "opaque", follow.url === ""
+  const xhr = await new Promise(res => { const x = new XMLHttpRequest(); x.open("GET", a.href);
+    x.onload = () => res(x); x.onerror = () => res(x); x.ontimeout = () => res(x); x.timeout = 20000; x.send(); });
+  return { xhrStatus: xhr.status, responseURL: xhr.responseURL }; // → onerror, responseURL ""
 });
+print(JSON.stringify(res));
 ```
-Фактический результат: opaque-токен из страницы без навигации не разрешается ни одним из трёх способов
+Фактический результат (ранний прогон): ни fetch-manual, ни no-cors, ни XHR не возвращают назначение
 (Fetch-спецификация прячет Location для manual 3xx; opaque-ответы не несут url; XHR маскирует responseURL) —
-разрешение только топ-левел навигацией (S06: `tab.url()` после follow = `https://www.selenium.dev/`).
+назначение читается из request log пробной навигации (S07.3) или только после полной загрузки назначения.
