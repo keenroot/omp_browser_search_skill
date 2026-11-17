@@ -1,0 +1,85 @@
+# REVIEW CONTRACT_02_BROWSER_LIFECYCLE
+
+Дата: 2026-11-18.
+Коммит: `10c73972bf539d329599b98353acecf94fcc79c0`.
+Вердикт: **CHANGES_REQUIRED**.
+Роль: REVIEWER. Код и отчёт IMPLEMENTER не изменялись.
+
+## Итог
+
+Все 51 unit-тест проходят; live-свидетельства IMPLEMENTER покрывают ручную паузу, resume, ownership, timeout и policy на контролируемых страницах. Но дополнительные независимые проверки выявили три дефекта в обычных ветках отказа/конкуренции. Они нарушают сохранение pending-страницы, bounded ownership и работу allowlist, поэтому контракт 02 пока не принят.
+
+Все дополнительные воспроизведения REVIEWER — без сети, с createFakeBrowser и fake clock. Live OMP/browser/ручной ввод независимо не повторялись; это предел ревью, а не заявление, что live-прогон IMPLEMENTER отсутствует.
+
+## C02-R1 — P1: отклонённый search освобождает чужой для него lock и вкладки
+
+Место: `browser-search/src/facade.js:576–595,637–639`; `releaseExceptPending` на строках 143–150.
+
+Весь search обёрнут в finally, который всегда вызывает releaseExceptPending и endOperation, даже когда текущий вызов не приобрёл busy-lock и не создал operation. При отказе operation=null, поэтому releaseExceptPending не сохраняет slot действующей pending-операции и закрывает все вкладки task. endOperation снимает busy-флаг, даже если он принадлежит другому продолжающемуся вызову.
+
+Независимо воспроизведены две ветки:
+
+1. Engine открывает свою вкладку и возвращает needs_user_action с pendingState.slot. Второй валидный search с тем же taskId получает operation_pending, **но число вкладок меняется 1 → 0**. Последующий resume исходной операции получает stale_tab вместо сохранённой CAPTCHA/формы.
+2. Engine открывает вкладку, затем ждёт управляемый Promise. Во время ожидания task.busy=true, вкладок 1. Второй search получает operation_in_progress, **но после его возврата busy=false и вкладок 0**, хотя первый engine всё ещё ждёт Promise. Третий вызов уже может пройти защиту от конфликта.
+
+Требование: B01/B02/B07 и п. 3–4 контракта 02 — одна ожидающая операция, сохранённая вкладка, отсутствие конфликтующих операций. Имеющийся B07-тест использует engine без browser-ресурсов и проверяет только код второго ответа, поэтому пропускает побочный cleanup/unlock.
+
+Условие исправления: cleanup и unlock выполняет только вызов, действительно владеющий lock/операцией. Отказы operation_pending/operation_in_progress не должны закрывать вкладки или менять состояние действующей операции. Добавить обе проверки с настоящими записями fake-browser, включая третий вызов до завершения первого и успешный resume после отклонённого search. Повтор ручной CAPTCHA для этой логики не нужен.
+
+## C02-R2 — P1: неуспешное закрытие при замене slot теряет ownership старой вкладки
+
+Место: `browser-search/src/browser.js:600–602,665–674`.
+
+openTab вызывает closeSlot для прежнего адреса, но игнорирует его результат. При исключении browser.close closeSlot намеренно оставляет запись как retryable. Затем openTab всё равно создаёт новую вкладку и перезаписывает этот slot новой записью. Старая живая вкладка становится недоступной для releaseTabs; cap в две записи больше не ограничивает реальное число собственных вкладок.
+
+Независимое воспроизведение: openTab(slot='search:0', url='https://example.com/a'); затем fake.state.closeError=new Error('close failed'); openTab того же slot с URL /b. Факт: replacement.ok=true, browser tabs=2, task.browser.tabs.size=1, старая вкладка жива, но не отслеживается. После снятия closeError и releaseTabs: browser tabs=1, records=0 — старая вкладка утекла.
+
+Требование: п. 3 и 6 контракта 02, B05/B07 — не более двух собственных вкладок, retryable cleanup без потери ownership, освобождение своих ресурсов. Проверка одиночного close failure этого сценария замены не покрывает.
+
+Условие исправления: при retryable/error от closeSlot не открывать замену и не перезаписывать существующую запись; вернуть точную ошибку/признак повторимости, сохранив возможность повторного cleanup. Отдельно обработать stale/foreign без закрытия чужого target. Добавить проверку failed replace, неизменного количества записей/вкладок и последующего успешного release; при повторных отказах cap не обходится.
+
+## C02-R3 — P1: блокировка подресурса ошибочно считается запрещённым redirect
+
+Место: `browser-search/src/browser.js:439–461`, особенно fallback `?? policyBlocks[0]` на строке 446.
+
+navigate просматривает request log и при отсутствии заблокированного document использует **любой** policy-block. Поэтому нормальная блокировка стороннего stylesheet/script/image считается top-level redirect: возвращается navigation_blocked со stage=redirect, а openTab закрывает успешно загруженную страницу.
+
+Независимое воспроизведение: page/goto на `https://example.com/a` успешны; единственная запись log — `{url:'https://cdn.example.net/style.css',resourceType:'stylesheet',failureText:'blocked by allowed_domains'}`. Факт: openTab.ok=false, code=navigation_blocked, stage=redirect, destination=https://cdn.example.net, собственных вкладок 0.
+
+Требование: п. 2 и B06, принятая reader-policy. Allowlist намеренно блокирует часть сторонних ресурсов; это не равнозначно ошибке основного документа. Spike уже наблюдал такое поведение со сторонними ресурсами Google, поэтому дефект мешает следующему этапу движков, а не является только искусственным fixture.
+
+Условие исправления: различать отказ текущей основной навигации и блокировку подресурсов/iframe. Блокировку subresource сохранять как диагностику, не закрывать пригодный основной документ только из-за неё. Не ослаблять allowlist и не разрешать чужой хост автоматически. Ошибки top-level redirect по-прежнему должны возвращаться до доставки назначения. Не использовать старые записи предыдущих переходов как доказательство отказа нового перехода; ограничить анализ текущей навигацией. Добавить успешный main document с заблокированным CSS/script и отдельный запрещённый main redirect; проверить отсутствие регрессии сценария извлечения redirect-назначения.
+
+## Минимальная подготовка воспроизведений
+
+Использовались реальные экспортированные функции проекта; никаких внешних browser-компонентов:
+
+```js
+import {createBrowserAdapter} from './browser-search/src/browser.js';
+import {createFacade} from './browser-search/src/facade.js';
+import {createTask} from './browser-search/src/state.js';
+import {createFakeBrowser} from './browser-search/testing/fake-browser.js';
+import {LIMITS} from './browser-search/src/version.js';
+import {hexSequence, makeClock} from './browser-search/testing/helpers.js';
+const fake = createFakeBrowser();
+const task = createTask({id:'t_0011223344556677',
+  config:{engineMode:'duckduckgo'}, limits:LIMITS, createdAtMs:Date.now()});
+const adapter = createBrowserAdapter({browser:fake.browser, randomHex:hexSequence()});
+const opts = {slot:'search:0', url:'https://example.com/a',
+  allowedHosts:['example.com'], timeoutMs:2000, headed:false};
+```
+
+Для R2 выполнить openTab(task,opts), установить closeError, затем openTab с `{...opts,url:'https://example.com/b'}`; снять ошибку и вызвать releaseTabs. Для R3 в новом fake задать state.requests одной записью stylesheet из замечания до openTab. Для R1 использовать createFacade с этим fake.browser и engine, который открывает slot через context.browserAdapter; первая ветка возвращает pending, вторая задерживается на управляемом Promise после open. Все четыре фактических сценария (две ветки R1, R2, R3) выполнены REVIEWER.
+
+## Проверки и пределы ревью
+
+- HEAD соответствует коммиту; рабочее дерево до ревью чистое.
+- `node --test --test-isolation=none browser-search/test/*.test.js`: **51 tests, 51 pass, 0 fail**, включая регрессии контракта 01.
+- Четыре независимых сценария выше воспроизвели дефекты. Новые файлы тестов REVIEWER в код не добавлял.
+- Граф обновлён до SHA коммита; связи closeSlot → tabsInfo/rememberCleanupError и обработка lifecycle проверялись через graph и чтение исходников.
+- `git diff 10c7397^ 10c7397 --check`: предупреждение о новой пустой строке в EOF `testing/live-manual.js:178`; косметика, не причина CHANGES_REQUIRED.
+- Live-свидетельства из `02-lifecycle.md` и `testing/live-*.js` изучены, но независимо не повторены. Они не закрывают перечисленные отказные ветки. Новых решений пользователя и повторного GPU/CAPTCHA-исследования для исправлений не требуется.
+
+## Следующий шаг
+
+IMPLEMENTER исправляет C02-R1–R3 в рамках 02, добавляет целевые regression tests и обновляет 02-lifecycle.md/STATE. Повторять все исследования контракта 00 не нужно. При изменении только lock/cleanup достаточно детерминированных проверок этих отказных веток; поведение навигации при блокировке подресурсов проверить контролируемым fixture через существующий OMP, если live-среда доступна. Не начинать контракт 03 до повторного принятия 02.
