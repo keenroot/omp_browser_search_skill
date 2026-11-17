@@ -1,10 +1,17 @@
 # STATE — OMP browser-search
 
+## Итог контракта 01 (IMPLEMENTER, 2026-11-18)
+
+- `CONTRACT_01_CORE.md` выполнен: ядро в `browser-search/`, `config.json` (`engineMode:"both"`), `references/interface.md`, unit-тесты K00–K07. Статус IMPLEMENTER — **PASS**; ожидает независимого ревью, следующий контракт не начат.
+- `cd browser-search && node --test` → 20/20 PASS. Все проверки — чистые функции/инъецированные адаптеры, без сети; Browser boundary заменён счётчиком вызовов для K00.
+- `%load <repo>/browser-search/bootstrap.js` в OMP Eval → `{"ok":true,"lib":"01.0","schemaVersion":1,"capabilities":["core"]}`. Bootstrap загружается относительно skill (не cwd), читает `config.json`; без адаптеров `search` → `failed/adapter_unavailable`, task и вкладка не создаются.
+- Live-поиск/чтение в 01 не реализуются и не заявляются: engine/reader/browser адаптеры — контракты 02–06.
+
 ## Итог после принятия reader-policy
 
 - Пользователь принял схему по `implementation_contracts/DECISION_02_READER_POLICY.md`; поиск и чтение выполняются только через браузер OMP, без curl/HTTP-reader fallback.
 - **Контракт 00: ACCEPTED** по исследовательским свидетельствам, исправлениям R1–R9 и решениям 01/02; независимого повторного live-прогона REVIEWER не было. Принятие не означает полной сетевой изоляции или готовности продукта.
-- Следующий этап для назначения — `CONTRACT_01_CORE.md`. Он пока не начат. Повторная работа по закрытым R1–R9/GPU/CAPTCHA без новой причины не требуется.
+- Следующий этап после принятия 01 — `CONTRACT_02_BROWSER_LIFECYCLE.md`; автоматически не начат. Повторная работа по закрытым R1–R9/GPU/CAPTCHA без новой причины не требуется.
 
 ## Актуальное решение пользователя (17 ноября 2026, после проверки 18.22.0)
 
@@ -15,6 +22,7 @@
 Обновлено: 2026-11-17, **ревью 04 (R8/R9) закрыто**: runbook S09.3/S09.5 — воспроизводимые версии (без kill shared-Chromium; no-reload-проверка против значения текущего запуска A), отчёт `01-visible-gpu.md` обновлён (раздел «Ревью 04»); проверка статическая (live-повтор и ручной ввод не требовались). Ранее в тот же день: решение 01 выполнено (отчёт `01-visible-gpu.md`: R7 PASS, новый S04 PASS, GPU UNAVAILABLE с доказательствами) и повторная проверка на **OMP 18.22.0** (бинарь обновлён 19:24): S00/S01 PASS, S04 (старое требование) — **та же FAIL дословно** (live-показ hidden-вкладки невозможен, close+reopen теряет state), redirect-проба под `allowed_domains` подтверждена (контролируемая страница); отчёт `implementation_reports/00-runtime.md` (разделы по версиям и «Решение 01»). Ещё ранее: повторное ревью R1/R5/R6 закрыто повторными live-проверками.
 
 ## Последний завершённый контракт
+- 01 — **PASS (IMPLEMENTER, 2026-11-18)**: `browser-search/` (schemaVersion=1, strict config/input validation, URL policy, normalization/merge, budgets, bounded registry, envelope, provenance, search/read/resume/close с инъецируемыми адаптерами). K00–K07 — 20/20 unit-тестов; отчёт `implementation_reports/01-core.md`, интерфейс `browser-search/references/interface.md`. Live-адаптеров нет; ожидает ревью.
 - 00 — **ACCEPTED** по обновлённым требованиям и решениям 01/02. S00, S01, S02, S03, S05, S06, S07 = PASS; S04 (старое live show/hide) = FAIL — история; новый S04 = PASS (`01-visible-gpu.md`). R1–R9 закрыты. GPU-отключение в managed 18.22.0 — обоснованное UNAVAILABLE, фактически аппаратное ускорение включено.
 - **Решение 01 (2026-11-17, OMP 18.22.0):** R7 — PASS (`reset:true` + `%load /tmp/<trace>/bootstrap.js` вне cwd → `{"ok":true,"lib":"00.1"}`; `libVersion:"00.1"`, `fingerprint("тест")` → `{length:4,sum:358}`, `echoData` roundtrip; свежесть ядра — исчезновение глобала S02). Новый S04 — PASS: managed headed с начала (`spike1822gpu2` на file:// fixture); state (`window.__s04b` + форма + localStorage) между вызовами и через ручное действие в видимом окне (пользователь: `V4X9Q`/`punk`, `ask`); resume без reload (loadedAt document-глобала неизменён); close своей → посторонняя control-вкладка (example.org) жива (тот же targetId) → close control → `tabs()` `[]`. GPU — UNAVAILABLE: baseline headed — аппаратный (WebGL `ANGLE (NVIDIA … NVIDIA GPU … OpenGL 4.5.0)`, chrome://gpu «Hardware accelerated», GPU0 DEVICE=<redacted> ACTIVE); fresh managed-запуск с `argv:["--disable-gpu"]` — флаг не передан (cmdline PID <redacted>), WebGL/gpu-process как в baseline → `argv` игнорируется (доки: «argv applies only» к spawned). Candidate spawned+argv — NOT_RUN: `Failed to attach to chrome on http://127.0.0.1:45987: Timed out waiting for CDP endpoint`; диагноз: zygote FATAL «No usable sandbox» (AppArmor/user-ns) — без `--no-sandbox` Chrome for Testing не стартует (тот же признак у managed-запуска OMP), sandbox-флаги решением запрещены. Отклонение зафиксировано: SIGTERM пустого shared headed-браузера (0 вкладок) ради fresh managed launch.
 - 18.22.0 (повтор, 2026-11-17): S00/S01 PASS; S04 — live `browser.open({name, headed:true})` на живой hidden-вкладке → та же ошибка `bound to a different browser (headless hidden)`; close+reopen `headed:true` → `undefined`/`""`/`null` (document/форма/storage утеряны); два отдельных shared-процесса (`omp.browser.headless.profile` / `<profile>`); API show/hide отсутствует (browser: close/open/tab/tabs/targets; у вкладки 111 методов). Redirect-проба (Bun-сервер на 127.0.0.1:45672, 302 → example.com): назначение → `blocked by allowed_domains` до доставки, в request log; `net::ERR_BLOCKED_BY_CLIENT`.
@@ -22,21 +30,26 @@
 - S07 (повторный раунд по R1/R5/R6): A/B переисполнена полной исполняемой ячейкой (failureText `blocked by allowed_domains` vs `net::ERR_CONNECTION_REFUSED`/200; loopback 127.0.0.1:45671 — порт не bad, ничего не слушало); **проба opaque Google `/goto` под строгим allowlist**: document-запрос только на хост движка, 302-назначение блокируется **до доставки** (содержимое не загружается), назначение читается из request log; проба потребляет страницу поиска (`chrome-error://chromewebdata/`); popup-ownership доказан по CDP `openerId` (scoped-close + контроль посторонней вкладки сохранилась); утверждение о private-network сужено: покрываются запросы к хостам **вне** `allowed_domains`, DNS rebinding разрешённых hostnames **не** покрывается (hostname-based, «not a sandbox», NOT_RUN).
 
 ## Текущий статус
-- Реализации продукта ещё нет (`browser-search/` не создавался — контракт 00 ограничивается spikes).
-- Решение 01 принято, R8/R9 закрыты REVIEWER; reader-policy принята пользователем решением 02. Контракт 00 принят; код продукта ещё не реализуется.
-- Контракт 01 готов к назначению, автоматически не начат.
+- Ядро 01 реализовано в `browser-search/`; `config.json` поставляется с `engineMode:"both"`. Live engine/reader/browser адаптеров нет, поэтому поиск/чтение не заявляются рабочими.
+- Контракт 00 — ACCEPTED; контракт 01 — PASS IMPLEMENTER, ожидает независимого REVIEWER. Контракт 02 не начат.
+- Итоговые лимиты 01 совпадают с таблицей INTERFACES (изменений по данным 00 не потребовалось); URL policy ограничена литералами и не покрывает DNS rebinding.
 
 ## Среда
 - OMP **18.22.0** (`~/.local/bin/omp`; первоначальный прогон S00–S07 — 18.21.0, результаты по версиям разделены в отчёте); Eval JS = bundled Bun 1.4.4; managed Chromium = Chrome for Testing 150.0.7871.24 (`~/.omp/puppeteer/chrome/linux-150.0.7871.24`); Ubuntu, графический дисплей; модель — Qwen 3.8 27B Q5 (локальная).
 - Исходники версии 18.21.0: github.com/can1357/oh-my-pi, тег v18.21.0 (исходники 18.22.0 не анализировались). Доки версии: omp://tools/eval.md, omp://tools/browser.md (параграф Managed Chromium в 18.22.0 сокращён; live show/hide для Chromium не заявлен, для WebKit — да).
 
 ## Проверенные команды/вызовы (воспроизводимо)
+- Ядро 01: `cd browser-search && node --test` → 20/20 PASS (K00–K07; Node v24.13.0, без сети, адаптеры-заглушки).
+- Bootstrap 01: `eval{js, reset:true, code:'%load <repo>/browser-search/bootstrap.js'}` → `{"ok":true,"lib":"01.0","schemaVersion":1,"capabilities":["core"],...}`; затем `__ompBrowserSearch.search({query:"x"})` → `failed/adapter_unavailable`, `taskId:null`.
 - `spikes/omp-browser-search/runbook.md` — точные Eval-вызовы S00–S05 + S07.1–S07.5 + **S09.1–S09.5 (решение 01: R7, GPU baseline/argv/candidate, новый S04; S09.3/S09.5 — воспроизводимые версии по R8/R9)**; исполняемые ячейки подписаны «исполняемая ячейка»/«фрагмент», все JS-блоки проходят синтаксический разбор (AsyncFunction-constructor; см. проверку при правке — 25/25 PASS).
 - Быстрая smoke: `eval{js, reset:true, code:'%load <root>/spikes/omp-browser-search/bootstrap.js'}` → `{"ok":true,"lib":"00.1"}` (в facade читать `.libVersion`, `.lib` нет); `browser.open({name:"s", app:"chromium", url:"https://example.com"})` → `tab.title()/tab.url()`.
 - Видимый workflow (решение 01): `browser.open({name, app:"chromium", headed:true, url: <fixture file://>})` с начала задачи; пауза = конец вызова; resume — тот же `browser.tab(name)`, reload не происходит; cleanup `browser.close({name})` своих; `argv` при `app:"chromium"` не передаётся процессу (проверено cmdline) — GPU-флагов у managed нет.
 
-## Публичный интерфейс (фиксировано 00 + решение 01)
-- Загрузчик: один `%load` bootstrap-файла skill; facade — `globalThis.__spike` (шаблон; в 01 заменится на facade INTERFACES: search/read/resume/close); проверять `libVersion` (поля `.lib` нет); повторная загрузка в свежем runtime подтверждена (R7, runbook S09.1).
+## Публичный интерфейс (01 core + runtime 00)
+- Skill bootstrap: `%load <root>/browser-search/bootstrap.js` → `globalThis.__ompBrowserSearch`; `libVersion:"01.0"`, `schemaVersion:1`, `capabilities:["core"]`; config читается относительно skill.
+- Доменные операции: `search({query,taskId?,limitPerEngine?})`, `read({taskId,sourceId,cursor?})`, `resume({taskId,operationId})`, `close({taskId})`; envelope и коды — `browser-search/references/interface.md`.
+- На 01 без адаптеров `search`/`read` → `adapter_unavailable` без task/вкладки; адаптеры engine/reader/browser подключаются в 02–06.
+- Загрузчик: один `%load` bootstrap-файла skill; facade — `globalThis.__spike` (шаблон 00; в 01 заменён на facade INTERFACES: search/read/resume/close); проверять `libVersion` (поля `.lib` нет); повторная загрузка в свежем runtime подтверждена (R7, runbook S09.1).
 - Browser: managed Chromium (`app:"chromium"`), headless по умолчанию; `headed:true` — только при open; **решение 01: для задачи с ручным участием разрешён старт сразу `headed:true`** (видимое окно на время задачи; по завершении — закрыть свои вкладки); вкладка сохраняется между вызовами; пауза = завершённый вызов + живая вкладка; resume без reload проверен (новый S04); cleanup = `browser.close({name})`/`tab.close()`; `kill:true` не завершает managed shared-процесс (проверено); timeout и падение worker → reattach **без перезагрузки страницы** (document жив; request log/HAR/routes/emulation/run-globals сбрасываются).
 - GPU (решение 01): в managed-режиме отключить аппаратный GPU нельзя (UNAVAILABLE: `argv` — только spawned; effective — аппаратный). Если станет обязательным — spawned-режим (тот же Chromium) с `argv` (нужен `--no-sandbox` как у managed) под отдельное проектное решение или feature-request.
 - Данные: `tab.evaluate(fn,...args)` / `tab.run(fn,{args})` — точная передача строк и структур; `page.evaluate` в run и `tab.evaluate` — main world (задокументировано, проверено); `frame.evaluate` — isolated world (задокументировано, проверено с положительным контролем); тело `tab.run` не видит замыкание ячейки — данные через `{args:[…]}`; шаги после `browser.open` — в одном `tab.run` (иначе `Tab … is busy`).

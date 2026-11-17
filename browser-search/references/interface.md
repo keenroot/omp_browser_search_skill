@@ -1,0 +1,301 @@
+# browser-search — интерфейс ядра (CONTRACT_01)
+
+Доменный API проекта. Схема зафиксирована (`schemaVersion: 1`); браузерные и
+поисковые адаптеры подключаются контрактами 02–06. На этапе 01 bootstrap
+публикует только ядро: без адаптеров `search`/`read` возвращают
+`failed`/`error.code = "adapter_unavailable"`, сетевых действий нет.
+
+## Загрузка
+
+```js
+// OMP JS Eval, reset:true в свежей сессии:
+%load <install-dir>/browser-search/bootstrap.js
+// -> {"ok":true,"lib":"01.0","schemaVersion":1,"capabilities":["core"],...}
+
+const api = globalThis.__ompBrowserSearch;
+```
+
+Путь разрешается относительно файла bootstrap, не cwd пользователя.
+`api.libVersion`, `api.schemaVersion`, `api.limits` — диагностика версии.
+Bootstrap не создаёт вкладок и не делает запросов.
+
+## Операции
+
+```js
+await api.search({ query, taskId?, limitPerEngine? })
+await api.read({ taskId, sourceId, cursor? })
+await api.resume({ taskId, operationId })
+await api.close({ taskId })            // cleanup, не инструмент OMP
+```
+
+Параметры — только объект с перечисленными полями. Неизвестное поле
+(включая будущие `filters`) → `invalid_input`, без сетевого действия.
+`query.trim()`; `limitPerEngine` — целое 1–10 (по умолчанию 5); строки и
+дроби не преобразуются. `taskId` — `t_` + 16 hex, `operationId` — `o_`,
+`sourceId` — `s_`, cursor — `c_`. Неверный формат → `invalid_input`;
+формально верный, но отсутствующий id → соответствующая `unknown_*` ошибка.
+
+Первый `search` без `taskId` создаёт task; повторный поиск той же задачи
+передаёт его `taskId` и общий бюджет. Пока в facade есть незакрытый task,
+новый `search` без `taskId` возвращает `task_active` (ожидающий ручного
+действия task не вытесняется). `read`/`resume`/`close` работают только с
+существующим `taskId`.
+
+## Конфиг
+
+`browser-search/config.json`, поставляется `{"engineMode":"both"}`.
+Допустимые значения: `google`, `duckduckgo`, `both`. Отсутствующий файл,
+невалидный JSON, чужие поля и неизвестный режим → `invalid_config` до
+сетевых действий. Конфиг читается один раз при создании task и фиксируется
+на время task; изменения действуют на следующий task.
+
+## Общий envelope
+
+```js
+{
+  schemaVersion: 1,
+  taskId: "t_0123456789abcdef" | null,   // null, если task не создан/не найден
+  operationId: "o_0123456789abcdef" | null,
+  startedAt: "2026-11-18T00:00:00.000Z", // ISO UTC
+  finishedAt: "2026-11-18T00:00:01.250Z",
+  status: "ok" | "partial" | "failed" | "needs_user_action" | "cancelled",
+  error?: { code, message },             // короткое безопасное объяснение
+  pending?: { operationId, phase, reason, instruction, expiresAt },
+  budget: {                              // null-поля до привязки к task
+    remainingSearches: 3 | null,
+    remainingReads: 6 | null,
+    remainingTextChars: 48000 | null
+  },
+  // далее payload операции: query/engines/results, поля read или cleanup
+}
+```
+
+Ошибки валидации возвращаются как envelope (`status=failed`), не исключения.
+Нормализуются все доменные ошибки; аварийное уничтожение runtime может
+вернуть ошибку инструмента OMP.
+
+## search
+
+Payload: `query`, `engines[]`, `results[]`.
+
+```js
+{
+  engine: "duckduckgo",
+  status: "ok" | "empty" | "blocked" | "needs_user_action" | "timeout"
+        | "markup_changed" | "navigation_error" | "budget_exhausted"
+        | "cancelled" | "not_attempted",
+  extractedCount: 3, returnedCount: 2, durationMs: 412,
+  error?: { code, message }
+}
+```
+
+```js
+{
+  sourceId: "s_0123456789abcdef",
+  title: "Example",
+  url: "https://example.com/a?q=1#frag" | null,
+  urlStatus: "direct" | "decoded" | "navigation_confirmed" | "unresolved",
+  snippet?: "…",
+  diagnosticHref?: "…",                 // только для unresolved, ≤500
+  occurrences: [{ engine: "duckduckgo", rank: 1 }, { engine: "google", rank: 2 }]
+}
+```
+
+`rank` — 1..N внутри извлечённых органических результатов одного движка.
+Для `both` порядок движков фиксирован: DuckDuckGo, затем Google; результаты
+идут в порядке первого появления без общего ранга. Dedup — по URL после
+стандартного parsing; query, fragment, `www` и http/https различаются.
+`url=null` записи не схлопываются. Заголовок/сниппет берутся из первого
+появления. `direct`/`decoded` не доказывают посещение; только
+`navigation_confirmed` означает проверенный переход. Обёртки redirect
+добавляются только данными последующих адаптеров.
+
+Агрегация: все завершённые движки `ok/empty` → `ok`; успех одного и
+терминальная ошибка другого → `partial`; успешных нет → `failed`;
+ожидание ручного действия → `needs_user_action` с сохранением доступных
+результатов; общая отмена → `cancelled`.
+
+## read
+
+```js
+{
+  sourceId: "s_0123456789abcdef",
+  occurrences: [{ engine: "duckduckgo", rank: 1 }],
+  requestedUrl: "https://example.com/a" | null,
+  observedUrl: "https://example.com/a" | null,
+  title: "Example",
+  retrievedAt: "2026-11-18T00:00:02.000Z" | null,
+  contentStatus: "ok" | "empty" | "unsupported_content" | "access_required"
+        | "blocked" | "needs_user_action" | "timeout" | "navigation_error"
+        | "extraction_error" | "invalid_source" | "stale_source"
+        | "budget_exhausted",
+  text: "…", extractionMethod: "dom", truncated: false,
+  sourceTruncated: false, nextCursor: "c_0123456789abcdef" | null
+}
+```
+
+Успех — `status=ok`, `contentStatus=ok`, непустой основной текст. Пустой
+текст не даёт `ok`. `truncated` — есть следующий фрагмент либо документ
+обрезан лимитом snapshot; `sourceTruncated` — обрезано за пределами
+snapshot. `nextCursor` — непрозрачный токен; cursor принадлежит
+task/source/snapshot. Курсор не открывает страницу заново; повторный
+фрагмент расходует текстовый лимит. Потерянный snapshot → `stale_source`.
+Сниппет, consent и challenge не считаются текстом статьи. Ошибка чтения не
+меняет статус ранее успешного поиска.
+
+## Ручная пауза
+
+`needs_user_action` содержит `pending: {operationId, phase, reason,
+instruction, expiresAt}`; `phase` — `search` или `read`, `operationId`
+совпадает с envelope. В task одна ожидающая операция; `search`/`read` того
+же task до `resume`/`close` → `operation_pending`. `resume` вызывается
+только после явного сообщения пользователя. Успех возвращает результат
+исходной операции с тем же `operationId`; если challenge остался — та же
+пауза без нового submit/reload. Неизвестный id → `unknown_operation`,
+просроченный → `expired_operation`, без создания вкладки. Повторный
+`resume` завершённой операции возвращает сохранённый итог; повторно
+выводимый текст снова расходует лимит.
+
+## close
+
+Идемпотентен для ранее закрытого task в пределах retention; для
+неизвестного id → `unknown_task`, без воздействия на чужие ресурсы.
+Payload — только итоги cleanup:
+
+```js
+{
+  status: "ok",
+  cleanup: { closed: true, pendingCancelled: false,
+             releasedSources: 2, releasedSnapshots: 1, releasedCursors: 3 }
+}
+```
+
+## Короткие валидные примеры
+
+```js
+// 1. Новый поиск (task создаётся, limitPerEngine по умолчанию 5)
+await api.search({ query: "пример запроса" });
+// -> { schemaVersion: 1, taskId: "t_…", operationId: "o_…", status: "ok",
+//      budget: { remainingSearches: 2, remainingReads: 6, remainingTextChars: 48000 },
+//      query: "пример запроса", engines: [...], results: [...] }
+
+// 2. Первый фрагмент страницы
+await api.read({ taskId: "t_…", sourceId: "s_…" });
+// -> { status: "ok", contentStatus: "ok", text: "…", truncated: true,
+//      nextCursor: "c_…", budget: { remainingReads: 5, … }, … }
+
+// 3. Следующий фрагмент по курсору (страница не открывается заново)
+await api.read({ taskId: "t_…", sourceId: "s_…", cursor: "c_…" });
+
+// 4. Пауза на ручное действие
+await api.search({ query: "уточнение", taskId: "t_…" });
+// -> { status: "needs_user_action",
+//      pending: { operationId: "o_…", phase: "search", reason: "captcha",
+//                 instruction: "Выполните проверку в видимом окне",
+//                 expiresAt: "2026-11-18T00:10:00.000Z" }, … }
+
+// 5. Продолжение после явного сообщения пользователя
+await api.resume({ taskId: "t_…", operationId: "o_…" });
+
+// 6. Завершение задачи и освобождение её ресурсов
+await api.close({ taskId: "t_…" });
+// -> { status: "ok", cleanup: { closed: true, pendingCancelled: false,
+//      releasedSources: 1, releasedSnapshots: 0, releasedCursors: 0 } }
+```
+
+На этапе 01 без адаптеров шаги 1 и 2 возвращают `failed` с
+`error.code = "adapter_unavailable"` и не создают task/вкладку.
+
+## Лимиты (окончательные)
+
+Числа не менялись относительно таблицы INTERFACES: проверки 00 не дали данных,
+требующих корректировки. Текст измеряется в Unicode code points.
+
+| Параметр | Значение |
+|---|---:|
+| query | 1–2000 code points после trim |
+| limitPerEngine | целое 1–10, по умолчанию 5 |
+| title / snippet / diagnostic / error message | 300 / 400 / 500 / 500 |
+| search-вызовы на task | 3 |
+| попытки открытия источника на task | 6, включая неуспешные |
+| snapshot / один фрагмент страницы | 24000 / 8000 code points |
+| суммарный возвращённый текст на task | 48000 code points |
+| активное время task / резерв cleanup | 180 / 10 секунд |
+| срок ручного ожидания | 600 секунд |
+| автоматический повтор временного сбоя | ≤1 на этап; 0 при CAPTCHA |
+| live task на facade / retained closed / записей registry | 1 / 4 / 8 |
+| sources / snapshots / cursors / operations на task | 64 / 8 / 64 / 8 |
+
+Единицы: `durationMs` — миллисекунды; лимиты времени — секунды;
+`startedAt`/`finishedAt`/`expiresAt` — ISO UTC.
+
+## Расход бюджета
+
+- `search` потребляет вызов после валидации входов/config и проверок task,
+  перед первым browser-действием. Ошибки валидации и конфига не расходуют.
+- Открытие источника потребляет попытку в момент начала browser-перехода;
+  неуспешная начатая попытка расходует счётчик. Cursor и resume не
+  потребляют попытку повторно.
+- `resume` не сбрасывает и не перерасходует счётчики; повтор сохранённого
+  результата расходует выводимый текст, если он есть.
+- Текстовый лимит включает все возвращённые фрагменты. При 0 остатке новый
+  open/cursor возвращает `failed`/`budget_exhausted` до browser-действия.
+  Фрагмент, не влезающий в остаток, обрезается; следующий курсор укажет
+  продолжение, но при исчерпанном лимите чтение вернёт `budget_exhausted`.
+- Активное время считается по длительности вызовов с browser-работой;
+  ожидание пользователя не входит. Остаток работы = 180 − 10 −
+  израсходованное; исчерпание → `budget_exhausted`.
+- TTL паузы проверяется при каждой операции и уборке; фоновое закрытие в
+  остановленном runtime не обещается.
+
+## Машинные коды ошибок
+
+`invalid_config`, `invalid_input`, `task_active`, `unknown_task`,
+`task_closed`, `unknown_source`, `invalid_source`, `stale_source`,
+`unknown_operation`, `expired_operation`, `operation_pending`,
+`budget_exhausted`, `adapter_unavailable`, `engines_failed`,
+`empty_content`, `cancelled`, `runtime_error`.
+
+Для неуспешного `read` после разрешения источника `error.code` равен
+`contentStatus` (`blocked`, `timeout`, `navigation_error`,
+`unsupported_content`, `access_required`, `extraction_error`,
+`invalid_source`, `stale_source`, `budget_exhausted`), кроме
+`adapter_unavailable`/`runtime_error`.
+
+## URL policy
+
+Разрешены только абсолютные `http`/`https` URL без credentials и без
+literal loopback/private/link-local/reserved адресов, включая numeric-формы
+IPv4 (`127.1`, `2130706433`, hex/octal), `localhost`/`*.localhost`,
+`::1`, IPv4-mapped, ULA, link-local и multicast IPv6. `javascript:`,
+`file:`, `data:` и неизвестные схемы отклоняются. Возвращаемый `url`
+нормализуется стандартным parser. Это проверка URL, а не резолвер:
+DNS rebinding разрешённого hostname не покрывается; адаптеры обязаны
+повторно применять `assessUrl` перед навигацией.
+
+## Идентификаторы и provenance
+
+`taskId`/`operationId`/`sourceId`/cursor — случайные `t_`/`o_`/`s_`/`c_`
++ 16 hex. Они не содержат query и не исполняются как код. `sourceId`
+разрешается только через реестр своего task; чужой/неизвестный source →
+`unknown_source` без раскрытия существования. Task хранит config snapshot,
+бюджет, sources с occurrences, snapshots и ограниченный набор операций.
+
+## Граница адаптеров (для 02–06)
+
+Ядро передаёт адаптерам `{taskId, task, browser, nowMs}`; `browser`
+принадлежит контракту 02. Engine adapter: `{engine, search(ctx), resume(ctx)}`,
+ctx дополняется `{query, limit}`; результат — engine status, органические
+`results` в порядке выдачи, `pending`/`pendingState`, `error`. Reader
+adapter: `{open(ctx), resume(ctx)}`, ctx дополняется
+`{source, requestedUrl, diagnosticHref}`; результат — поля read
+(`contentStatus`, `text`, `title`, `requestedUrl`, `observedUrl`,
+`extractionMethod`, `sourceTruncated`, `pending`, `pendingState`).
+Отсутствующий адаптер → `adapter_unavailable`; ядро не подменяет его
+фиктивным результатом.
+
+## Вне области этапа
+
+Фильтры даты/языка/региона, PDF-reader, краулер, автоматическое
+обнаружение skill, поиск/чтение через HTTP-клиент или сторонний движок не
+поддерживаются и не обещаются. Неподдержанные поля входов отклоняются.
