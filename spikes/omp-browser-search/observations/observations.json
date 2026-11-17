@@ -1,7 +1,7 @@
 {
   "observedAt": "2026-11-16 (S00-S06, S07 v1), 2026-11-17 (повторные раунды по R1-R4 и R1/R5/R6)",
   "environment": {
-    "omp": "18.21.0",
+    "omp": "18.21.0 (первоначальный прогон S00–S07); 18.22.0 (повтор 2026-11-17: S00/S01 PASS; S04 — та же FAIL дословно, close+reopen то же теряет state; redirect-проба PASS на контролируемой странице 127.0.0.1:45672)",
     "chromium": "Chrome for Testing 150.0.7871.24 (~/.omp/puppeteer/chrome/linux-150.0.7871.24)",
     "managedChromiumMode": "headless hidden shared (default); headed visible shared (headed:true) — разные браузер-процессы с разными профилями",
     "region": "DE (немецкий Google, «Google Suche»)",

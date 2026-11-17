@@ -1,6 +1,6 @@
-# Runbook контракта 00: точная последовательность вызовов OMP (S00–S05 + S07 по R1/R5/R6)
+# Runbook контракта 00: точная последовательность вызовов OMP (S00–S05 + S07 по R1/R5/R6 + S08 — повтор на OMP 18.22.0)
 
-Все вызовы — инструмент `eval`, `language: "js"`. Среда: OMP 18.21.0, JS-ядро — bundled Bun 1.4.4,
+Все вызовы — инструмент `eval`, `language: "js"`. Среда: OMP 18.21.0 (S00–S07), повтор 18.22.0 (S08); JS-ядро — bundled Bun 1.4.4,
 managed Chromium = Chrome for Testing 150.0.7871.24 (`~/.omp/puppeteer/chrome/linux-150.0.7871.24`),
 графический дисплей (для headed-шагов). cwd сессии — корень workspace.
 
@@ -338,3 +338,79 @@ print(JSON.stringify(res));
 Фактический результат (ранний прогон): ни fetch-manual, ни no-cors, ни XHR не возвращают назначение
 (Fetch-спецификация прячет Location для manual 3xx; opaque-ответы не несут url; XHR маскирует responseURL) —
 назначение читается из request log пробной навигации (S07.3) или только после полной загрузки назначения.
+
+## S08 — Повторная проверка на OMP 18.22.0 (2026-11-17, исполняемые ячейки; все выполнены)
+
+Контекст: бинарь обновлён до 18.22.0 (19:24), сессия проверок работает на нём (worker-процессы запущены
+из `~/.local/bin/omp`, `omp --version` → `omp/18.22.0`). Повторены только S00/S01, S04 и
+redirect-проба (контролируемые страницы, без CAPTCHA); R1–R6 повторно не исследовались.
+
+### S08.1 S00/S01: загрузка + browser (исполняемая ячейка; выполнена 2026-11-17)
+```js
+print("loader:", JSON.stringify({ lib: globalThis.__spike?.lib, hasFacade: !!globalThis.__spike }));
+const t1 = await browser.open({ name: "spike1822smoke", app: "chromium", url: "https://example.com" });
+print("smoke:", JSON.stringify({ title: await t1.title(), url: await t1.url() }));
+await browser.close({ name: "spike1822smoke" });
+print("tabsAfterClose:", JSON.stringify(await browser.tabs()));
+```
+Фактический результат: `Opened tab "spike1822smoke" on headless browser (hidden, shared), titled "Example Domain"`;
+title `Example Domain`, url `https://example.com/`; после close — `[]`. PASS.
+
+### S08.2 S04: hidden → live-показ → close+reopen (исполняемая ячейка; выполнена 2026-11-17)
+```js
+const tab = await browser.open({ name: "spike1822s04", app: "chromium", url: "file://<repo>/spikes/omp-browser-search/fixtures/manual-pause.html" });
+const st = await tab.evaluate(() => {
+  window.__challenge = "CHL-SECRET-1822";
+  document.getElementById("marker").value = "M-1822";
+  document.getElementById("note").value = "N-1822";
+  localStorage.setItem("spike", "STORAGE-1822");
+  return { doc: window.__challenge, field: document.getElementById("marker").value, storage: localStorage.getItem("spike") };
+});
+print("hiddenState:", JSON.stringify(st));
+let showErr = null;
+try { await browser.open({ name: "spike1822s04", app: "chromium", headed: true }); }
+catch (e) { showErr = String((e && e.message) || e); }
+print("showErr:", showErr);
+await browser.close({ name: "spike1822s04" });
+const t2 = await browser.open({ name: "spike1822s04", app: "chromium", url: "file://<repo>/spikes/omp-browser-search/fixtures/manual-pause.html", headed: true });
+const st2 = await t2.evaluate(() => ({ doc: window.__challenge ?? undefined, field: document.getElementById("marker").value, storage: localStorage.getItem("spike") }));
+print("afterReopenState:", JSON.stringify(st2));
+await browser.close({ name: "spike1822s04" });
+print("CLEANUP:", JSON.stringify(await browser.tabs()));
+```
+Фактические результаты: `hiddenState` — все три маркера (`CHL-SECRET-1822` / `M-1822` / `STORAGE-1822`);
+live-показ — ошибка дословно как на 18.21.0: `Tab "spike1822s04" is bound to a different browser (headless hidden). Close it first.`;
+close+reopen `headed:true` (открывается `visible, shared` — отдельный процесс с профилем `<profile>`) —
+`afterReopenState`: `doc: undefined`, `field: ""`, `storage: null` — document, форма и storage утеряны. S04 = FAIL (без изменений).
+API-интроспекция (18.22.0): `browser` — только `close/open/tab/tabs/targets`; у вкладки 111 методов,
+show/hide/present/window отсутствуют.
+
+### S08.3 Redirect-проба под allowed_domains, контролируемая страница (исполняемая ячейка; выполнена 2026-11-17)
+Контекст: внешний httpbin в момент проверки отдавал `403` на redirect-URL (серверная сторона, не политика),
+поэтому использован собственный эфемерный Bun-сервер на loopback; свободность порта 45672 проверена `ss -tlnp` до теста.
+```js
+const srv = Bun.serve({
+  port: 45672, hostname: "127.0.0.1",
+  fetch(req) {
+    const u = new URL(req.url);
+    if (u.pathname === "/redir") return new Response(null, { status: 302, headers: { location: "https://example.com/" } });
+    return new Response("<title>controlled</title>controlled page", { headers: { "content-type": "text/html" } });
+  },
+});
+const r = await browser.open({ name: "spike1822redir", app: "chromium", url: "http://127.0.0.1:45672/", allowed_domains: ["127.0.0.1"] });
+let navErr = null;
+try { await r.goto("http://127.0.0.1:45672/redir"); }
+catch (e) { navErr = String((e && e.message) || e); }
+const finalUrl = await r.url();
+const log = (await r.requests()).map(x => ({ url: x.url, status: x.status, ok: x.ok, failureText: x.failureText ?? null }));
+print("navErr:", navErr, "finalUrl:", finalUrl);
+print("log:", JSON.stringify(log, null, 1));
+await browser.close({ name: "spike1822redir" });
+srv.stop(true);
+print("CLEANUP:", JSON.stringify(await browser.tabs()));
+```
+Фактический результат: log — `http://127.0.0.1:45672/` → `200 ok`; `/redir` → `302` (ok:false);
+назначение `https://example.com/` → `blocked by allowed_domains` (document, без status — аборт до доставки);
+`navErr: net::ERR_BLOCKED_BY_CLIENT at http://127.0.0.1:45672/redir`. `finalUrl` сразу после throw — прежний
+разрешённый URL (тайминг; на 18.21.0 фиксировалось конечное `chrome-error://chromewebdata/` — см. S07.2).
+Механизм reader-policy на 18.22.0 подтверждён. Cleanup: вкладка закрыта, сервер остановлен, `tabs()` → `[]`.
