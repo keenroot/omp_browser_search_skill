@@ -137,6 +137,7 @@ test("B06 an off-allowlist navigate is refused before goto", async () => {
 
 test("B06 a redirect to a private destination is blocked by allowed_domains", async () => {
   const fake = createFakeBrowser();
+  fake.state.gotoFinalUrl = "chrome-error://chromewebdata/";
   fake.state.requestsOnGoto = [
     {
       url: "https://example.com/a",
@@ -738,6 +739,69 @@ test("C02-R3 a blocked iframe document does not invalidate the main document", a
   assert.deepEqual(opened.navigation.blockedSubresources, [
     { origin: "http://127.0.0.1:1", resourceType: "document" },
   ]);
+  assert.equal(task.browser.tabs.size, 1);
+  await adapter.releaseTabs(task, { reason: "test" });
+});
+
+test("C02-R3 loaded 403/429/503 with a blocked iframe stays readable", async () => {
+  for (const status of [403, 429, 503]) {
+    const fake = createFakeBrowser();
+    fake.state.requestsOnGoto = [
+      {
+        url: "https://example.com/a",
+        resourceType: "document",
+        status,
+        failureText: null,
+      },
+      {
+        url: "https://challenge.example.net/frame",
+        resourceType: "document",
+        failureText: "blocked by allowed_domains",
+      },
+    ];
+    fake.state.page = {
+      href: "https://example.com/a",
+      title: "Access verification",
+      readyState: "complete",
+      timeOrigin: 1,
+      text: "Verify you are human",
+      hasPassword: false,
+      hasChallengeWidget: true,
+      hasChallengeForm: false,
+      hasConsentWidget: false,
+      hasLoginForm: false,
+      hasBlockedMarker: false,
+      interactiveCount: 4,
+    };
+    const adapter = adapterFor(fake);
+    const task = makeTask();
+    const opened = await openExample(adapter, task);
+    assert.equal(opened.ok, true, `status ${status}`);
+    assert.deepEqual(opened.navigation.blockedSubresources, [
+      { origin: "https://challenge.example.net", resourceType: "document" },
+    ]);
+    assert.equal(task.browser.tabs.size, 1);
+    const page = await adapter.readPage(opened.record, { timeoutMs: 1000 });
+    assert.equal(page.ok, true);
+    assert.equal(page.snapshot.hasChallengeWidget, true);
+    assert.equal(detectManualAction(page.snapshot).state, "challenge");
+    await adapter.releaseTabs(task, { reason: "test" });
+  }
+
+  const fake = createFakeBrowser();
+  fake.state.requestsOnGoto = [
+    {
+      url: "https://example.com/a",
+      resourceType: "document",
+      status: 403,
+      failureText: null,
+    },
+  ];
+  const adapter = adapterFor(fake);
+  const task = makeTask();
+  const opened = await openExample(adapter, task);
+  assert.equal(opened.ok, true);
+  assert.deepEqual(opened.navigation.blockedSubresources, []);
   assert.equal(task.browser.tabs.size, 1);
   await adapter.releaseTabs(task, { reason: "test" });
 });

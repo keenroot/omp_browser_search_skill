@@ -16,6 +16,10 @@ const subresourceHtml = `<!doctype html><html><head><title>Subresource fixture</
 <link rel="stylesheet" href="https://cdn.example.net/style.css">
 </head><body><iframe src="http://127.0.0.1:1/frame"></iframe><p>main document</p></body></html>`;
 
+const challengeHtml = `<!doctype html><html><head><title>Access verification</title></head>
+<body><div class="g-recaptcha" data-sitekey="fixture-key"></div>
+<iframe src="http://127.0.0.1:1/frame"></iframe><p>Verify you are human</p></body></html>`;
+
 function taskFor(seq) {
   return createTask({
     id: `t_${String(seq).padStart(16, "0")}`,
@@ -147,6 +151,36 @@ export async function runAdapterChecks({ browser, headed = false } = {}) {
         : page.error?.code ?? null;
     }
     await adapter.releaseTabs(subTask, { reason: "test" });
+
+    const challengeTask = taskFor((seq += 1));
+    const challenge = await adapter.openTab(challengeTask, {
+      slot: "search:0",
+      url: "https://fixture.test/challenge",
+      allowedHosts: ["fixture.test"],
+      timeoutMs: 15000,
+      routes: [
+        {
+          pattern: "https://fixture.test/challenge",
+          options: { status: 403, contentType: "text/html", body: challengeHtml },
+        },
+      ],
+    });
+    out.checks.R3main403 = {
+      ok: challenge.ok,
+      code: challenge.code ?? null,
+      blockedSubresources: challenge.navigation?.blockedSubresources ?? null,
+      tabsAfter: (await browser.tabs()).map((tab) => tab.name).sort(),
+    };
+    if (challenge.ok) {
+      const page = await adapter.readPage(challenge.record, { timeoutMs: 5000 });
+      out.checks.R3main403.page = page.ok
+        ? {
+            hasChallengeWidget: page.snapshot.hasChallengeWidget,
+            text: page.snapshot.text.slice(0, 80),
+          }
+        : page.error?.code ?? null;
+    }
+    await adapter.releaseTabs(challengeTask, { reason: "test" });
 
     const popupTask = taskFor((seq += 1));
     const popup = await adapter.openTab(popupTask, {

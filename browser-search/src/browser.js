@@ -94,6 +94,20 @@ export function isHostAllowedInList(url, hosts) {
   return normalizeAllowedHosts(hosts).some((pattern) => wildcardIncludes(pattern, host));
 }
 
+// A navigation is not failed merely because the server returned an error
+// page: 4xx/5xx documents are loaded DOM that may hold a challenge. Only a
+// redirect (3xx) or a response-less failure leaves the final document unknown.
+function isLoadedDocumentStatus(status) {
+  if (typeof status !== "number") {
+    return false;
+  }
+  return (
+    (status >= 200 && status < 300) ||
+    status === 304 ||
+    (status >= 400 && status < 600)
+  );
+}
+
 function sameNormalizedUrl(raw, normalized) {
   const assessed = assessUrl(String(raw ?? ""));
   if (!assessed.ok) {
@@ -496,20 +510,18 @@ export function createBrowserAdapter(options = {}) {
     );
     // A blocked stylesheet/script/frame does not invalidate a successfully
     // loaded main document. Only a failed main navigation is a redirect error.
-    const successfulMain =
+    const loadedMain =
       finalAllowed &&
       requests.some(
         (request) =>
           request &&
           request.resourceType === "document" &&
           !request.failureText &&
-          typeof request.status === "number" &&
-          request.status >= 200 &&
-          request.status < 300 &&
+          isLoadedDocumentStatus(request.status) &&
           sameNormalizedUrl(request.url, finalAssessed.url),
       );
     const blockedDocument =
-      !successfulMain && blockedDocuments.length > 0
+      !loadedMain && blockedDocuments.length > 0
         ? blockedDocuments[blockedDocuments.length - 1]
         : null;
     if (blockedDocument) {

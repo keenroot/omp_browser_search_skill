@@ -298,9 +298,12 @@ task/вкладку. Lifecycle-проверки используют адапт�
   хост вне списка отклоняется до `goto`. Redirect на другой хост
   блокируется сетевой политикой до доставки, если отказал **main
   document**; вкладка получает `navigation_blocked` с origin назначения.
-  Блокировка подресурса или iframe-document не считается redirect: main
-  document 2xx сохраняется, а заблокированные origin/resourceType
-  возвращаются в `navigation.blockedSubresources` (≤5). Анализ идёт по
+  Блокировка подресурса или iframe-document не считается redirect:
+  загруженный main document (2xx, 4xx, 5xx или 304) сохраняется, а
+  заблокированные origin/resourceType возвращаются в
+  `navigation.blockedSubresources` (≤5). HTTP 403/429/503 — это DOM для
+  классификации challenge/access, а не отказ навигации; 3xx и отсутствие
+  ответа остаются redirect/ошибкой. Анализ идёт по
   request log текущей навигации (`clearRequests`/baseline); старые записи
   не доказывают отказ нового перехода. Новые page-target закрываются
   только при `openerId === targetId` своей вкладки; target без

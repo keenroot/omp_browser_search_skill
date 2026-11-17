@@ -28,6 +28,7 @@ export function createFakeBrowser(options = {}) {
     closedTargets: [],
     gotoError: null,
     gotoDelayMs: 0,
+    gotoFinalUrl: null,
     evaluateError: null,
     closeError: null,
     openError: null,
@@ -64,27 +65,9 @@ export function createFakeBrowser(options = {}) {
         if (state.gotoError) {
           throw state.gotoError;
         }
-        record.url = url;
+        record.url = state.gotoFinalUrl ?? url;
         for (const request of state.requestsOnGoto) {
           state.requests.push({ ...request });
-        }
-        const blockedDocument = state.requests.find(
-          (request) =>
-            request.resourceType === "document" &&
-            typeof request.failureText === "string" &&
-            request.failureText.includes("blocked by allowed_domains"),
-        );
-        const successfulMain = state.requests.some(
-          (request) =>
-            request.resourceType === "document" &&
-            !request.failureText &&
-            request.url === url &&
-            typeof request.status === "number" &&
-            request.status >= 200 &&
-            request.status < 300,
-        );
-        if (blockedDocument && !successfulMain) {
-          record.url = "chrome-error://chromewebdata/";
         }
       },
       async url() {
