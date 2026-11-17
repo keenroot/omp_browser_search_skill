@@ -415,7 +415,7 @@ print("CLEANUP:", JSON.stringify(await browser.tabs()));
 разрешённый URL (тайминг; на 18.21.0 фиксировалось конечное `chrome-error://chromewebdata/` — см. S07.2).
 Механизм reader-policy на 18.22.0 подтверждён. Cleanup: вкладка закрыта, сервер остановлен, `tabs()` → `[]`.
 
-## S09 — Решение 01: видимый Chromium и GPU (2026-11-17, исполняемые ячейки; все выполнены)
+## S09 — Решение 01: видимый Chromium и GPU (2026-11-17, исполняемые ячейки; выполнены + воспроизводимые версии по R8/R9, ревью 04)
 
 Контекст: OMP 18.22.0 (сессия на нём), managed Chromium 150.0.7871.24, графический дисплей, машина с аппаратными GPU
 (2× NVIDIA GPU, hardware-accelerated). CAPTCHA не провоцировалась;
@@ -480,16 +480,20 @@ Canvas/Compositing/Rasterization/WebGL/WebGPU: **Hardware accelerated**, GPU0 `V
 --allow-file-access-from-files --hide-scrollbars --window-size=1365,768 --no-startup-window --remote-debugging-port=0 about:blank`.
 (Для справки: headless shared-процесс OMP запускает с `--use-angle=swiftshader-webgl` — software WebGL.)
 
-### S09.3 GPU: argv у managed Chromium (исполняемые ячейки + bash; выполнены 2026-11-17)
+### S09.3 GPU: argv у managed Chromium (выполнено 2026-11-17; воспроизводимая безопасная проверка по R8)
 Документация 18.22.0: таблица Open options — `argv` только в строке `app` («argv supplies extra CLI args for an
 executable path»); Browser modes: «**Spawned (app executable path):** … `argv` applies only here»; у Managed Chromium
-опций запуска нет. Live-проверка гипотезы «а вдруг argv передаётся и managed»:
+опций запуска нет. Live-проверка гипотезы «а вдруг argv передаётся и managed» — **что выполнялось (история, 2026-11-17)**:
 
 1. `const t = browser.tab("spike1822gpu"); await t.close({ kill: true, timeout: 30 });` → `Released managed tab "spike1822gpu"`, `tabs()` → `[]`;
    **shared-процесс НЕ завершился** (PID <redacted> жив) — у managed-режима API перезапуска shared-браузера нет.
-2. Отклонение (зафиксировано в отчёте): `kill <redacted>` (bash) — процесс был **пуст** (`tabs()` → `[]`); цель — fresh managed
-   launch для проверки аргументов запуска (п. 3 решения), не «удаление окна». Daemon сам запускает browser при следующем open.
-3. (Исполняемая ячейка)
+2. **Отклонение (история только, не воспроизводится — R8)**: `kill <redacted>` (bash) — выполнен на основании `browser.tabs()` → `[]`,
+   но этот список **не** доказывает отсутствие в общем процессе других targets/пользователей (S07.4: targets/popups в
+   `browser.tabs()` не появляются); отсутствие чужих targets **не подтверждено**. Шаг не входит в воспроизводимую
+   последовательность и не повторяется для дополнительного доказательства (COMMON, обязательное ограничение 7;
+   решение 01 — работать со своими вкладками, не менять shared-профиль/режим запуска самовольно). Daemon сам
+   запустил новый browser при следующем open (PID <redacted>).
+3. (исполнено, история)
 ```js
 const t2 = await browser.open({ name: "spike1822gpu2", app: "chromium", headed: true, url: "about:blank", argv: ["--disable-gpu"], timeout: 90 });
 const webgl = await t2.evaluate(() => {
@@ -502,11 +506,36 @@ const webgl = await t2.evaluate(() => {
 print("argv-tab webgl:", JSON.stringify(webgl));
 ```
 → `Opened tab "spike1822gpu2" on headless browser (visible, shared)`; webgl — тот же `ANGLE (NVIDIA … NVIDIA GPU …)`.
-4. (bash) Новый browser-процесс: PID <redacted> (профиль `<profile>`); в `/proc/<redacted>/cmdline`
+4. (bash, история) Новый browser-процесс: PID <redacted> (профиль `<profile>`); в `/proc/<redacted>/cmdline`
    **`--disable-gpu` отсутствует**; gpu-process запущен (PID <redacted>).
 
-Вывод: `argv` при `app:"chromium"` **игнорируется** (совпадает с доками). GPU в managed-режиме — `UNAVAILABLE`;
-effective: аппаратный GPU. Вкладка `spike1822gpu2` дальше использована как видимая вкладка S09.4.
+**Воспроизводимая последовательность (без kill shared-Chromium; R8):**
+1. (исполняемая ячейка; воспроизводимая версия, не исполнялась — статическая проверка по R8/R9 достаточна)
+```js
+// Безопасный argv-проб: перезапуск shared-процесса не нужен. Если shared headed-браузер уже работает,
+// он будет переиспользован — проб доказывает, что argv не добавляется к существующему процессу.
+const p = await browser.open({ name: "spike1822argv", app: "chromium", headed: true, url: "about:blank", argv: ["--disable-gpu"], timeout: 90 });
+const webgl = await p.evaluate(() => {
+  const c = document.createElement("canvas");
+  const gl = c.getContext("webgl");
+  if (!gl) return { context: null };
+  const ext = gl.getExtension("WEBGL_debug_renderer_info");
+  return { context: "ok", renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) };
+});
+print("argv probe webgl:", JSON.stringify(webgl));
+await browser.close({ name: "spike1822argv", timeout: 30 });
+print("after argv-probe close:", JSON.stringify(await browser.tabs()));
+```
+   Ожидание: WebGL — аппаратный (как baseline S09.2); после close — только оставшиеся свои вкладки.
+2. (bash) Убедиться, что в cmdline shared headed-процесса нет `--disable-gpu`:
+   `pgrep -f '<profile>' | head -1` → `tr '\0' ' ' < /proc/<pid>/cmdline`.
+3. Если fresh launch общего процесса понадобится в будущем (сейчас не требуется): сначала подтверждённый
+   изолированный владелец/окружение, а не один пустой managed-list.
+
+Вывод: `argv` при `app:"chromium"` **игнорируется** — доки + записанные наблюдения (cmdline fresh-запуска PID <redacted>,
+WebGL, gpu-process). GPU в managed-режиме — `UNAVAILABLE`; effective: аппаратный GPU. `UNAVAILABLE` обосновывается
+без fresh launch общего процесса (R8). Вкладка `spike1822gpu2` во воспроизводимой версии S09.5 **не** используется
+(там открывается своя видимая вкладка).
 
 ### S09.4 GPU candidate: spawned executable path + argv (исполняемая ячейка; NOT_RUN — окружение; 2026-11-17)
 ```js
@@ -529,11 +558,18 @@ try {
 sandbox-флаги не разрешает → candidate NOT_RUN. OMP при попытке создал свой профиль
 `~/.omp/browser-profiles/<profile>` (оставлен — состояние OMP). /tmp-профиль диагноза удалён.
 
-### S09.5 Новый S04: видимый workflow (исполняемые ячейки; выполнены 2026-11-17, с ручным участием)
-Вызов A (исполняемая ячейка; пауза после неё):
+### S09.5 Новый S04: видимый workflow (выполнен 2026-11-17 с ручным участием; воспроизводимые версии по R8/R9)
+
+**История (2026-11-17, с ручным участием):** видимая вкладка исторического прогона — `spike1822gpu2` (из GPU-секции S09.3 —
+по R8 отделено: воспроизводимая версия открывает свою вкладку через `browser.open`, без зависимости от GPU-подготовки);
+control-вкладка — `spike1822ctrl2` (example.org, hidden). Исторический verdict: все 6 `true` (ниже).
+Перед повторным прогоном убедиться, что вкладок с именами `spike1822ctrl2`/`spike1822s04v` нет (`browser.tabs()`).
+
+Вызов A (исполняемая ячейка; воспроизводимая версия по R8/R9, исторический прогон — с поправками, отмеченными ниже; пауза после неё):
 ```js
 const ctrl = await browser.open({ name: "spike1822ctrl2", app: "chromium", url: "https://example.org/", wait_until: "load", timeout: 60 });
-const vis = browser.tab("spike1822gpu2");
+// R8: видимая вкладка — своя, открывается через browser.open, а не вкладка GPU-секции
+const vis = await browser.open({ name: "spike1822s04v", app: "chromium", headed: true, url: "about:blank", timeout: 60 });
 await vis.goto("file://<repo>/spikes/omp-browser-search/fixtures/manual-pause.html", { timeout: 60 });
 const st = await vis.evaluate(() => {
   window.__s04b = { marker: "CHL-SECRET-1822B", loadedAt: Date.now() };
@@ -544,17 +580,23 @@ const st = await vis.evaluate(() => {
            storage: localStorage.getItem("spike1822b"), status: document.getElementById("status").dataset.submitted };
 });
 print("state after setup:", JSON.stringify(st));
+// R9: исходный loadedAt ТЕКУЩЕГО запуска A сохраняется в основном Eval (ядре), не как константа
+globalThis.__s04b_expect = st.doc.loadedAt;
+print("expect (текущий запуск A):", globalThis.__s04b_expect);
 print("tabs:", JSON.stringify(await browser.tabs()));
 ```
-→ control-вкладка открыта (hidden, shared, example.org); `state after setup`: `doc:{marker:"CHL-SECRET-1822B",loadedAt:1794939181903}`,
-field `M-1822B`, storage `STORAGE-1822B`, status `false`. Конец вызова = **пауза**.
+→ (исторический прогон, вкладка `spike1822gpu2`) control-вкладка открыта (hidden, shared, example.org); `state after setup`:
+`doc:{marker:"CHL-SECRET-1822B",loadedAt:1794939181903}`, field `M-1822B`, storage `STORAGE-1822B`, status `false`.
+Конец вызова = **пауза**. `1794939181903` — значение запуска A исторического прогона, оставлено только в описании
+исторического результата (R9).
 
-Ручное действие (координация через `ask`): пользователь в **видимом** окне (заголовок «Spike manual pause») ввёл в поле
+Ручное действие (история; координация через `ask`; не повторялось — не требуется): пользователь в **видимом** окне (заголовок «Spike manual pause») ввёл в поле
 «маркер» `V4X9Q`, в «заметка» — `punk`, нажал «Отправить» (под формой «отправлено»); окно не закрывал. Подтверждено через `ask`.
 
-Вызов B (исполняемая ячейка; resume):
+Вызов B (исполняемая ячейка; resume; воспроизводимая версия по R9; выполняется в том же Eval-ядре, что и вызов A — без `reset`):
 ```js
-const vis = browser.tab("spike1822gpu2");
+const expected = globalThis.__s04b_expect; // R9: исходный loadedAt ТЕКУЩЕГО запуска A
+const vis = browser.tab("spike1822s04v");
 const st = await vis.evaluate(() => ({
   doc: window.__s04b ?? undefined,
   marker: document.getElementById("marker").value,
@@ -565,8 +607,9 @@ const st = await vis.evaluate(() => ({
   url: location.href,
 }));
 const verdict = {
+  expectPresent: expected !== undefined,
   noReload_docMarkerIntact: st.doc?.marker === "CHL-SECRET-1822B",
-  noReload_loadedAtUnchanged: st.doc?.loadedAt === 1794939181903,
+  noReload_loadedAtUnchanged: expected !== undefined && st.doc?.loadedAt === expected,
   manualInput_seen: st.marker === "V4X9Q",
   formSubmitted: st.status === "true" && st.statusMarker === "V4X9Q",
   storagePreserved: st.storage === "STORAGE-1822B",
@@ -575,17 +618,19 @@ const verdict = {
 print("resume state:", JSON.stringify(st));
 print("verdict:", JSON.stringify(verdict));
 ```
-→ verdict: все 6 `true` (document-глобалы intact — **без reload**; ручные `V4X9Q`/`punk` видны; форма отправлена;
-localStorage сохранён; страница та же).
+→ (исторический прогон) verdict: все 6 `true` (document-глобалы intact — **без reload**; ручные `V4X9Q`/`punk` видны; форма отправлена;
+localStorage сохранён; страница та же). Воспроизводимый прогон без ручного действия в паузе: `expectPresent`, `noReload_*`,
+`storagePreserved`, `samePage` — обязаны быть `true`; `manualInput_seen`/`formSubmitted` — `false`.
 
-Вызов C (исполняемая ячейка; cleanup):
+Вызов C (исполняемая ячейка; cleanup; воспроизводимая версия по R8):
 ```js
-await browser.close({ name: "spike1822gpu2", timeout: 30 });
+await browser.close({ name: "spike1822s04v", timeout: 30 });
 const afterOwn = await browser.tabs();
 print("after own close:", JSON.stringify(afterOwn));
 const ctrlSurvived = afterOwn.some(t => t.name === "spike1822ctrl2" && t.url === "https://example.org/" && t.title === "Example Domain");
 await browser.close({ name: "spike1822ctrl2", timeout: 30 });
 print("CLEANUP:", JSON.stringify(await browser.tabs()), "ctrlSurvivedBeforeOwnClose:", ctrlSurvived);
 ```
-→ после close своей вкладки control-вкладка жива (тот же targetId `8403984054C7F0572A94C4955BA9D4A7`, url/title без
-изменений) — `ctrlSurvivedBeforeOwnClose:true`; после close control — `CLEANUP: []`. Новый S04 = PASS.
+→ (исторический прогон) после close своей вкладки control-вкладка жива (тот же targetId `8403984054C7F0572A94C4955BA9D4A7`, url/title без
+изменений) — `ctrlSurvivedBeforeOwnClose:true`; после close control — `CLEANUP: []`. Новый S04 = PASS (история; воспроизводимые
+версии ячеек проверены статически по R8/R9, без live-повтора и без ручного участия).
