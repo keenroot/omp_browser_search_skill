@@ -1,4 +1,86 @@
-# REVIEW CONTRACT_01_CORE
+# REVIEW CONTRACT_01_CORE — фикс 01
+
+Дата: 2026-11-18.
+Коммит: `86ecf0591336545a9661a8d7fbe643b4219b5466`.
+Вердикт: **CHANGES_REQUIRED**.
+Открыто только **C01-R3**; C01-R1, C01-R2 и C01-R4 закрыты.
+Роль: REVIEWER. Изменён только этот отчёт, код и материалы IMPLEMENTER не правились.
+
+## Проверка прежних замечаний
+
+| ID | Статус | Результат независимой проверки |
+|---|---|---|
+| C01-R1 | ЗАКРЫТО | Исходный repro с +171000 мс: partial/budget_exhausted, calls=[1,0]. Перед adapter stages есть remainingMs/deadlineAtMs и проверки после await; тесты покрывают single/both, reader и resume. Ручное ожидание не включается в активное время. |
+| C01-R2 | ЗАКРЫТО | Исходный repro: cancelled, calls=[1,0], следующий engine not_attempted. Тест отмены при resume также проходит. |
+| C01-R3 | ЧАСТИЧНО, остаётся открытым | Прежний oversized ASCII URL больше не используется как адрес, но итоговый размер Unicode URL, fallback ошибки и JSON escaping всё ещё нарушают объявленные границы. Подробности ниже. |
+| C01-R4 | ЗАКРЫТО | Исходный repro: остаток до replay 7999, после отказа 7999, text.length=0; reader.openCalls остаётся 6. Предварительная проверка бюджета не перезаписывает успешный результат. |
+
+## C01-R3 — P2: ограничения должны применяться к фактическому возвращаемому значению
+
+### A. URL разрастается после предварительной проверки
+
+Место: `browser-search/src/url_policy.js:102–112,148`; использование результата — `src/normalize.js:18–23`.
+
+Проверяется число code points входной строки до new URL(), но возвращается parsed.href. Non-ASCII путь преобразуется в percent-encoding и может стать значительно длиннее. Вход в пределах 2048 остаётся ok, хотя возвращаемый URL нарушает urlMaxChars; такой URL возвращается и из read-полей.
+
+Фактически выполнено: `assessUrl('https://example.com/' + 'я'.repeat(1900))` → ok=true, вход 1920 code points, выход **11420** символов при urlMaxChars=2048. Для 20 разных результатов с такими путями search возвращает **231654** символа JSON при заявленном searchResponseMaxChars=100000.
+
+Условие исправления: ограничивать также нормализованный parsed.href перед сохранением/возвратом; длинный адрес отклонять целиком, не обрезать его в пригодный URL. Применить ту же оценку к requestedUrl/observedUrl. Добавить тест с Unicode path и, при необходимости, доменом, а не только длинным ASCII-входом.
+
+### B. Fallback error.message обходит оба лимита
+
+Место: `browser-search/src/errors.js:83–86`.
+
+Код ошибки ограничен 64 символами, но при пустом нормализованном message возвращается исходный `String(code)`. Поэтому ограничение error.message=500 обходится входом, который не покрыт новым тестом с message="m".
+
+Фактически выполнено: engine возвращает navigation_error с `error:{code:'c'.repeat(100000),message:''}`. Итог: error.code.length=64, **error.message.length=100000**, JSON всего ответа=100587. То же возможно с whitespace-only message.
+
+Условие исправления: fallback должен использовать уже ограниченный код либо короткое фиксированное сообщение; любая ветка должна соблюдать errorMessageMaxChars. Проверить пустой/whitespace/missing message и oversized code. Это не новый интерфейс ошибки, а завершение прежнего ограничения.
+
+### C. Верхняя граница JSON рассчитана без учёта escaping
+
+Место: `browser-search/src/version.js:19–23`; `references/interface.md`, таблица лимитов; `test/review-fixes.test.js:207–230`.
+
+Проверка «worst-case» использует только ASCII-буквы, но title/snippet допускают символы, которые JSON.stringify расширяет. Наличие лимитов code points само по себе не доказывает заявленный предел сериализованного JSON.
+
+Фактически выполнено: оба движка возвращают по 10 уникальных обычных ASCII URL ровно по 2048 символов; title — U+0000 ×300, snippet — U+0000 ×400. Все поля имеют допустимую длину, но сериализованный ответ — **128134** символа, больше 100000, даже без Unicode-расширения URL и без ошибок. Это проверка строгой заявленной границы, не требование поддерживать NUL в реальной статье.
+
+Условие исправления: выбрать и документировать доказуемую верхнюю границу для фактической сериализации либо ограничивать собранный envelope корректным способом. Допускается уточнить расчётную константу, если математический предел и единицы описаны честно; не требуется удерживать ошибочно выбранное число 100000 любой ценой. Проверять escapes, Unicode, максимальный query, error/pending metadata и число результатов. Не резать JSON или пригодные URL по середине ради достижения числа.
+
+## Воспроизведение A/B без сети
+
+Из корня workspace через Node ESM:
+
+```js
+import {assessUrl} from './browser-search/src/url_policy.js';
+import {makeFacade, engineStub} from './browser-search/testing/helpers.js';
+console.log(assessUrl('https://example.com/' + 'я'.repeat(1900)).url.length);
+const bad = engineStub('duckduckgo', () => ({
+  status:'navigation_error', error:{code:'c'.repeat(100000), message:''}
+}));
+const {facade} = makeFacade({engineMode:'duckduckgo', engines:[bad]});
+const result = await facade.search({query:'q'});
+console.log(result.engines[0].error.code.length, result.engines[0].error.message.length);
+```
+
+Для C использовать те же makeFacade/engineStub: mode=both, каждый адаптер возвращает 10 результатов с уникальными URL длиной 2048, title='\u0000'.repeat(300), snippet='\u0000'.repeat(400), query='q', limitPerEngine=10; измерить JSON.stringify(result).length. Сетевые/browser-вызовы отсутствуют.
+
+## Проверки REVIEWER
+
+- HEAD соответствует коммиту, исходное рабочее дерево чистое.
+- `node --test --test-isolation=none browser-search/test/*.test.js`: **31 tests, 31 pass, 0 fail**.
+- Исходные независимые воспроизведения C01-R1/R2/R4 повторены с исправленными результатами из таблицы; три граничных repro оставшегося C01-R3 также выполнены.
+- `git diff 86ecf05^ 86ecf05 --check`: PASS.
+- Граф обновлён до SHA фикса; зависимости url_policy проверены через graph importers_of, конкретные ветки URL/error и adapter deadlines — по исходникам. Код REVIEWER не менял.
+- Live OMP/bootstrap/browser не повторялись; дополнительных live-проверок на этом этапе не требуется.
+
+## Следующий шаг
+
+IMPLEMENTER исправляет только C01-R3 A/B/C, дополняет граничные тесты, согласует значения в interface.md/01-core.md/STATE и передаёт на повторное ревью. Не переоткрывать C01-R1/R2/R4 без регрессии, не начинать контракт 02, не запрашивать пользовательские решения для этого исправления.
+
+---
+
+# История: первоначальное REVIEW CONTRACT_01_CORE
 
 Дата: 2026-11-18.
 Коммит: `5eab019fe74e05f5ba5da2dac3622943615d6266`.
