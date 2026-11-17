@@ -1,6 +1,6 @@
 # Отчёт CONTRACT_02
 
-Статус: PASS
+Статус: PASS IMPLEMENTER (C02-R1–R3 исправлены; ожидает повторного ревью)
 Дата: 2026-11-18
 Среда: OMP 18.22.0, JS Eval — bundled Bun 1.4.4; managed Chromium (Chrome for Testing), графический дисплей; Ubuntu, x86_64; unit-тесты — Node v24.13.0. Модель для поведенческих проверок — Qwen 3.8 27B Q5 в этой же сессии OMP.
 
@@ -25,7 +25,7 @@ Live-проверки B00–B07 пройдены на итоговом коде.
 
 ## Проверки
 
-Команда unit/lifecycle-проверок: `cd browser-search && node --test` → `tests 51`, `pass 51`, `fail 0`.
+Команда unit/lifecycle-проверок: `cd browser-search && node --test` → `tests 58`, `pass 58`, `fail 0` (добавлены регрессии C02-R1–R3).
 
 | ID | Команда/действие | Фактический результат | PASS/FAIL/NOT_RUN |
 |---|---|---|---|
@@ -65,6 +65,14 @@ await b.runB04({ browser });
 - B04: `unknown_operation` → `expired_operation` (tabs `[]`) → `stale_tab` (tabs `[]`) → `timeout` (tabs `[]`).
 - B06: `tabsUnchanged:true`; redirect `{code:"navigation_blocked", stage:"redirect", destination:"http://127.0.0.1:1", blockedRequests:1}`; popup click `{closed:[{target:"http://127.0.0.1:1",blocked:true}], blocked:["http://127.0.0.1:1"]}`; control `c02-control` жив.
 - Bootstrap без движков: `search({query:"x"})` → `failed/adapter_unavailable`, `taskId:null`, `tabsBefore=0`, `tabsAfter=0`.
+
+## Исправления по ревью C02-R1–R3
+
+- **C02-R1 (lock/pending cleanup).** `search` теперь запоминает, приобрёл ли он `task.busy`, и выполняет `releaseExceptPending`/`endOperation` только при владении. `releaseExceptPending` сохраняет slot операции, записанной в `task.pending`, даже если cleanup вызван без operation-объекта. Отказ `operation_pending` и `operation_in_progress` не меняет вкладки и не снимает чужой lock. Регрессии: `C02-R1 a rejected search preserves the pending tab and resume` (вкладка 1→1, resume возвращает ту же паузу, не `stale_tab`) и `C02-R1 a rejected concurrent search does not clear the owner lock or tabs` (busy остаётся true, третий вызов тоже `operation_in_progress`, после release первый завершается и закрывает свою вкладку).
+- **C02-R2 (failed replacement).** При замене адреса `openTab` больше не игнорирует результат `closeSlot`: retryable/error закрытия возвращает `close_failed`/`stage:"replace"`, не открывает новую вкладку и не перезаписывает запись. Старый `targetId` сохраняется для повторного cleanup; повторный отказ не обходит cap. Регрессии: `C02-R2 a failed replacement keeps the old tab tracked for cleanup` (2 отказа, `browser.tabs=1`, `task.browser.tabs=1`, после снятия ошибки `releaseTabs` закрывает и оставляет 0) и `C02-R2 replacement never closes a foreign target with a reused name` (чужой `targetId` не закрывается, новая запись открывается отдельно; `releaseTabs` закрывает только свою вкладку).
+- **C02-R3 (blocked subresource ≠ redirect).** `navigate` очищает request log текущей навигации (`tab.clearRequests`, fallback — baseline), определяет успешный main document только по 2xx-запросу с URL финального документа (fragment не отправляется), а `navigation_blocked/stage:"redirect"` возвращает только при отказе main document. Блокировки CSS/script/iframe сохраняются как `navigation.blockedSubresources` (origin + resourceType, ≤5), страница не закрывается, allowlist не ослабляется. Регрессии: stylesheet, iframe-document, старая запись до навигации, существующий main-redirect; live-проверка на managed Chromium: `ok:true`, `blockedSubresources=[{origin:"https://cdn.example.net",resourceType:"stylesheet"},{origin:"http://127.0.0.1:1",resourceType:"document"}]`, `mainText:"main document"`; отдельный redirect по-прежнему `navigation_blocked`/`destination:"http://127.0.0.1:1"`.
+
+R1/R2 воспроизведены детерминированно через `createFakeBrowser` и fake clock (живой browser для этих веток не требуется). R3 дополнительно проверен live на контролируемой странице; внутренние службы не затрагивались.
 
 ## Решения и ограничения
 

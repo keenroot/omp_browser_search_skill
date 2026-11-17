@@ -94,6 +94,23 @@ export function isHostAllowedInList(url, hosts) {
   return normalizeAllowedHosts(hosts).some((pattern) => wildcardIncludes(pattern, host));
 }
 
+function sameNormalizedUrl(raw, normalized) {
+  const assessed = assessUrl(String(raw ?? ""));
+  if (!assessed.ok) {
+    return false;
+  }
+  try {
+    const requestUrl = new URL(assessed.url);
+    const documentUrl = new URL(normalized);
+    // Fragments are not sent with the document request.
+    requestUrl.hash = "";
+    documentUrl.hash = "";
+    return requestUrl.href === documentUrl.href;
+  } catch {
+    return false;
+  }
+}
+
 function withTimeout(promise, timeoutMs, label) {
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -393,6 +410,21 @@ export function createBrowserAdapter(options = {}) {
       };
     }
     const tab = browser.tab(record.name);
+    // Request history must describe this navigation, not an earlier one.
+    let requestBaseline = 0;
+    try {
+      if (typeof tab.clearRequests === "function") {
+        await tab.clearRequests();
+      } else {
+        requestBaseline = (await tab.requests()).length;
+      }
+    } catch {
+      try {
+        requestBaseline = (await tab.requests()).length;
+      } catch {
+        requestBaseline = 0;
+      }
+    }
     let navError = null;
     try {
       // tab.run carries a worker-side deadline, so a request that never
@@ -425,6 +457,9 @@ export function createBrowserAdapter(options = {}) {
     let requests = [];
     try {
       requests = await tab.requests();
+      if (requestBaseline > 0) {
+        requests = requests.slice(requestBaseline);
+      }
     } catch (cause) {
       return {
         ok: false,
@@ -432,31 +467,6 @@ export function createBrowserAdapter(options = {}) {
         error: makeError(
           CODES.RUNTIME_ERROR,
           cause && cause.message ? String(cause.message) : "request log unavailable",
-        ),
-      };
-    }
-
-    const policyBlocks = requests.filter(
-      (request) =>
-        request &&
-        typeof request.failureText === "string" &&
-        request.failureText.includes(BLOCKED_BY_POLICY),
-    );
-    const blockedDocument =
-      policyBlocks.find((request) => request.resourceType === "document") ?? policyBlocks[0];
-    if (blockedDocument) {
-      const destination = originOf(String(blockedDocument.url ?? ""));
-      return {
-        ok: false,
-        code: CODES.NAVIGATION_BLOCKED,
-        stage: "redirect",
-        destination,
-        blockedRequests: policyBlocks.length,
-        error: makeError(
-          CODES.NAVIGATION_BLOCKED,
-          destination
-            ? `redirect destination ${destination} was blocked before delivery`
-            : "a redirect destination was blocked before delivery",
         ),
       };
     }
@@ -469,6 +479,53 @@ export function createBrowserAdapter(options = {}) {
         ok: false,
         code: CODES.STALE_TAB,
         error: makeError(CODES.STALE_TAB, "tab disappeared during navigation"),
+      };
+    }
+
+    const finalAssessed = assessUrl(finalUrl ?? "");
+    const finalAllowed =
+      finalAssessed.ok && isHostAllowedInList(finalAssessed.url, record.allowedHosts);
+    const policyBlocks = requests.filter(
+      (request) =>
+        request &&
+        typeof request.failureText === "string" &&
+        request.failureText.includes(BLOCKED_BY_POLICY),
+    );
+    const blockedDocuments = policyBlocks.filter(
+      (request) => request.resourceType === "document",
+    );
+    // A blocked stylesheet/script/frame does not invalidate a successfully
+    // loaded main document. Only a failed main navigation is a redirect error.
+    const successfulMain =
+      finalAllowed &&
+      requests.some(
+        (request) =>
+          request &&
+          request.resourceType === "document" &&
+          !request.failureText &&
+          typeof request.status === "number" &&
+          request.status >= 200 &&
+          request.status < 300 &&
+          sameNormalizedUrl(request.url, finalAssessed.url),
+      );
+    const blockedDocument =
+      !successfulMain && blockedDocuments.length > 0
+        ? blockedDocuments[blockedDocuments.length - 1]
+        : null;
+    if (blockedDocument) {
+      const destination = originOf(String(blockedDocument.url ?? ""));
+      return {
+        ok: false,
+        code: CODES.NAVIGATION_BLOCKED,
+        stage: "redirect",
+        destination,
+        blockedRequests: blockedDocuments.length,
+        error: makeError(
+          CODES.NAVIGATION_BLOCKED,
+          destination
+            ? `redirect destination ${destination} was blocked before delivery`
+            : "a redirect destination was blocked before delivery",
+        ),
       };
     }
 
@@ -485,7 +542,6 @@ export function createBrowserAdapter(options = {}) {
       };
     }
 
-    const finalAssessed = assessUrl(finalUrl ?? "");
     if (!finalAssessed.ok) {
       return {
         ok: false,
@@ -493,34 +549,45 @@ export function createBrowserAdapter(options = {}) {
         error: makeError(CODES.RUNTIME_ERROR, "navigation ended on an unusable page"),
       };
     }
-    if (!isHostAllowedInList(finalAssessed.url, record.allowedHosts)) {
+    if (!finalAllowed) {
       return {
         ok: false,
         code: CODES.NAVIGATION_BLOCKED,
         error: makeError(CODES.NAVIGATION_BLOCKED, "navigation left the tab allowlist"),
       };
     }
-    const documentFailure = requests.find(
+    const mainDocumentFailure = requests.find(
       (request) =>
         request &&
         request.resourceType === "document" &&
         typeof request.failureText === "string" &&
-        request.failureText !== "",
+        request.failureText !== "" &&
+        sameNormalizedUrl(request.url, finalAssessed.url),
     );
-    if (documentFailure) {
+    if (mainDocumentFailure) {
       return {
         ok: false,
         code: CODES.RUNTIME_ERROR,
         error: makeError(
           CODES.RUNTIME_ERROR,
-          `document request failed: ${causeMessage(documentFailure.failureText, "network error")}`,
+          `document request failed: ${causeMessage(mainDocumentFailure.failureText, "network error")}`,
         ),
       };
     }
 
+    const blockedSubresources = policyBlocks
+      .filter((request) => request !== blockedDocument)
+      .map((request) => ({
+        origin: originOf(String(request.url ?? "")),
+        resourceType:
+          typeof request.resourceType === "string" ? request.resourceType : "other",
+      }))
+      .filter((entry) => entry.origin)
+      .slice(0, 5);
+
     record.url = finalAssessed.url;
     const popups = await closeOwnedPopups(task, record, timeoutMs);
-    return { ok: true, url: finalAssessed.url, popups };
+    return { ok: true, url: finalAssessed.url, popups, blockedSubresources };
   }
 
   async function settleTab(tab, timeoutMs) {
@@ -598,7 +665,20 @@ export function createBrowserAdapter(options = {}) {
       return { ok: true, record, browserTab: browser.tab(record.name), reused: true };
     }
     if (record) {
-      await closeSlot(task, slot);
+      const replaced = await closeSlot(task, slot);
+      if (!replaced.closed && replaced.retryable) {
+        // Keep the old record and tab: overwriting the slot would lose the only
+        // ownership proof and leave an untracked live tab behind.
+        return {
+          ok: false,
+          stage: "replace",
+          retryable: true,
+          code: replaced.error?.code ?? CODES.CLOSE_FAILED,
+          error:
+            replaced.error ??
+            makeError(CODES.CLOSE_FAILED, "could not close the previous tab"),
+        };
+      }
       record = null;
     }
     if (task.browser.tabs.size >= limits.maxBrowserTabsPerTask) {

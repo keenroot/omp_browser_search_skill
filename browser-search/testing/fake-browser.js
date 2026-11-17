@@ -23,6 +23,7 @@ export function createFakeBrowser(options = {}) {
       interactiveCount: 0,
     },
     requests: [],
+    requestsOnGoto: [],
     targets: [],
     closedTargets: [],
     gotoError: null,
@@ -32,7 +33,16 @@ export function createFakeBrowser(options = {}) {
     openError: null,
     runs: 0,
   };
-  const calls = { open: 0, close: 0, goto: 0, evaluate: 0, route: 0, run: 0, tabs: 0 };
+  const calls = {
+    open: 0,
+    close: 0,
+    goto: 0,
+    evaluate: 0,
+    route: 0,
+    run: 0,
+    tabs: 0,
+    clearRequests: 0,
+  };
   let targetSeq = 0;
 
   function handleFor(name) {
@@ -55,7 +65,25 @@ export function createFakeBrowser(options = {}) {
           throw state.gotoError;
         }
         record.url = url;
-        if (state.requests.some((request) => request.failureText === "blocked by allowed_domains")) {
+        for (const request of state.requestsOnGoto) {
+          state.requests.push({ ...request });
+        }
+        const blockedDocument = state.requests.find(
+          (request) =>
+            request.resourceType === "document" &&
+            typeof request.failureText === "string" &&
+            request.failureText.includes("blocked by allowed_domains"),
+        );
+        const successfulMain = state.requests.some(
+          (request) =>
+            request.resourceType === "document" &&
+            !request.failureText &&
+            request.url === url &&
+            typeof request.status === "number" &&
+            request.status >= 200 &&
+            request.status < 300,
+        );
+        if (blockedDocument && !successfulMain) {
           record.url = "chrome-error://chromewebdata/";
         }
       },
@@ -64,6 +92,10 @@ export function createFakeBrowser(options = {}) {
       },
       async requests() {
         return state.requests.map((request) => ({ ...request }));
+      },
+      async clearRequests() {
+        calls.clearRequests += 1;
+        state.requests = [];
       },
       async evaluate() {
         calls.evaluate += 1;

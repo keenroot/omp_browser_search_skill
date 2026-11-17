@@ -284,7 +284,9 @@ task/вкладку. Lifecycle-проверки используют адапт�
   проверяется отсутствие имени в `browser.tabs()`; после open хранится
   `targetId`. Повторный вызов не захватывает чужую вкладку: имя с чужим
   `targetId` не используется, а закрытие выполняется только при совпадении
-  имени и `targetId`.
+  имени и `targetId`. Если при замене адреса старая вкладка не закрылась
+  (retryable error), новая не открывается, запись и `targetId` сохраняются;
+  повторный cleanup разрешён, cap не обходится.
 - Запуск — managed Chromium (`app:"chromium"`), `headed` по умолчанию
   `true` (решение 01), `persist:true` на время ручного ожидания. `argv` не
   используется: отключение GPU в managed-режиме недоступно (UNAVAILABLE,
@@ -294,8 +296,13 @@ task/вкладку. Lifecycle-проверки используют адапт�
   `javascript:`, credentials и literal private/loopback/link-local адреса.
   Вкладка открывается с `allowed_domains` проверенного хоста; переход на
   хост вне списка отклоняется до `goto`. Redirect на другой хост
-  блокируется сетевой политикой до доставки; вкладка получает
-  `navigation_blocked` с origin назначения. Новые page-target закрываются
+  блокируется сетевой политикой до доставки, если отказал **main
+  document**; вкладка получает `navigation_blocked` с origin назначения.
+  Блокировка подресурса или iframe-document не считается redirect: main
+  document 2xx сохраняется, а заблокированные origin/resourceType
+  возвращаются в `navigation.blockedSubresources` (≤5). Анализ идёт по
+  request log текущей навигации (`clearRequests`/baseline); старые записи
+  не доказывают отказ нового перехода. Новые page-target закрываются
   только при `openerId === targetId` своей вкладки; target без
   доказанного ownership не закрывается.
 - Остаточные пределы (приняты решением 02): `allowed_domains` проверяет
@@ -308,8 +315,10 @@ task/вкладку. Lifecycle-проверки используют адапт�
   reason, instruction, expiresAt) и ограниченное `pendingState`. На task
   одна ожидающая операция; search/read/resume того же task до
   resume/close → `operation_pending`, параллельная операция →
-  `operation_in_progress`. Пауза не держит Eval-вызов и не расходует
-  пользовательское время.
+  `operation_in_progress`. Отклонённый вызов не закрывает pending-вкладку
+  и не снимает busy-lock владельца: cleanup и unlock выполняет только
+  вызов, действительно получивший lock. Пауза не держит Eval-вызов и не
+  расходует пользовательское время.
 - `resume` проверяет task/operation/срок, наличие своей вкладки по
   targetId и повторно читает текущую страницу. Никакого submit/reload:
   если challenge остался — та же пауза; после действия —
@@ -377,7 +386,10 @@ remainingMs, deadlineAtMs}`; `browserAdapter` — общий lifecycle-адап�
 `verifyRecord`, `closeSlot`, `releaseTabs`, `closeOwnedPopups`), а
 `remainingMs` /
 `deadlineAtMs` — остаток активного времени операции для ограничения
-собственного browser-timeout. Engine adapter: `{engine, search(ctx), resume(ctx)}`,
+собственного browser-timeout. `openTab` возвращает
+`navigation.blockedSubresources` (origin/resourceType, ≤5) для
+заблокированных подресурсов/iframe; это диагностика, не ошибка main
+document. Engine adapter: `{engine, search(ctx), resume(ctx)}`,
 ctx дополняется `{query, limit}`; результат — engine status, органические
 `results` в порядке выдачи, `pending`/`pendingState`, `error`. Reader
 adapter: `{open(ctx), resume(ctx)}`, ctx дополняется

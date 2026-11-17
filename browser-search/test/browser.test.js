@@ -137,7 +137,7 @@ test("B06 an off-allowlist navigate is refused before goto", async () => {
 
 test("B06 a redirect to a private destination is blocked by allowed_domains", async () => {
   const fake = createFakeBrowser();
-  fake.state.requests = [
+  fake.state.requestsOnGoto = [
     {
       url: "https://example.com/a",
       resourceType: "document",
@@ -500,6 +500,272 @@ test("B05 a cleanup close failure does not replace the operation error", async (
   const closed = await facade.close({ taskId: result.taskId });
   assert.equal(closed.status, "ok");
   assert.deepEqual(fake.names(), []);
+});
+
+test("C02-R1 a rejected search preserves the pending tab and resume", async () => {
+  const fake = createFakeBrowser();
+  const engine = {
+    engine: "duckduckgo",
+    async search(context) {
+      const opened = await context.browserAdapter.openTab(context.task, {
+        slot: "search:0",
+        url: "https://example.com/a",
+        allowedHosts: ["example.com"],
+        timeoutMs: 2000,
+        headed: false,
+      });
+      assert.equal(opened.ok, true);
+      return {
+        status: "needs_user_action",
+        pending: { reason: "manual", instruction: "act" },
+        pendingState: { slot: "search:0" },
+      };
+    },
+    async resume() {
+      return {
+        status: "needs_user_action",
+        pending: { reason: "manual", instruction: "act" },
+        pendingState: { slot: "search:0" },
+      };
+    },
+  };
+  const facade = createFacade({
+    configSource: () => '{"engineMode":"duckduckgo"}',
+    engines: [engine],
+    browser: fake.browser,
+    clock: makeClock(),
+    randomHex: () => "0123456789abcdef",
+  });
+  const paused = await facade.search({ query: "q" });
+  assert.equal(paused.status, "needs_user_action");
+  assert.equal(fake.names().length, 1);
+
+  const rejected = await facade.search({ query: "q2", taskId: paused.taskId });
+  assert.equal(rejected.status, "failed");
+  assert.equal(rejected.error.code, "operation_pending");
+  assert.equal(fake.names().length, 1);
+
+  const resumed = await facade.resume({
+    taskId: paused.taskId,
+    operationId: paused.operationId,
+  });
+  assert.equal(resumed.status, "needs_user_action");
+  assert.equal(resumed.error, undefined);
+  assert.equal(fake.names().length, 1);
+
+  const closed = await facade.close({ taskId: paused.taskId });
+  assert.equal(closed.status, "ok");
+  assert.deepEqual(fake.names(), []);
+});
+
+test("C02-R1 a rejected concurrent search does not clear the owner lock or tabs", async () => {
+  const fake = createFakeBrowser();
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const engine = {
+    engine: "duckduckgo",
+    task: null,
+    async search(context) {
+      engine.task = context.task;
+      const opened = await context.browserAdapter.openTab(context.task, {
+        slot: "search:0",
+        url: "https://example.com/a",
+        allowedHosts: ["example.com"],
+        timeoutMs: 2000,
+        headed: false,
+      });
+      assert.equal(opened.ok, true);
+      await gate;
+      return { status: "empty", results: [] };
+    },
+  };
+  const facade = createFacade({
+    configSource: () => '{"engineMode":"duckduckgo"}',
+    engines: [engine],
+    browser: fake.browser,
+    clock: makeClock(),
+    randomHex: () => "0123456789abcdef",
+  });
+  const first = facade.search({ query: "q" });
+  for (let attempt = 0; attempt < 100 && !(engine.task && engine.task.busy); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.ok(engine.task);
+  assert.equal(engine.task.busy, true);
+  assert.equal(fake.names().length, 1);
+
+  const second = await facade.search({ query: "q2", taskId: engine.task.id });
+  assert.equal(second.status, "failed");
+  assert.equal(second.error.code, "operation_in_progress");
+  assert.equal(engine.task.busy, true);
+  assert.equal(fake.names().length, 1);
+
+  const third = await facade.search({ query: "q3", taskId: engine.task.id });
+  assert.equal(third.error.code, "operation_in_progress");
+  assert.equal(engine.task.busy, true);
+
+  release();
+  const done = await first;
+  assert.equal(done.status, "ok");
+  assert.equal(engine.task.busy, false);
+  assert.deepEqual(fake.names(), []);
+});
+
+test("C02-R2 a failed replacement keeps the old tab tracked for cleanup", async () => {
+  const fake = createFakeBrowser();
+  const adapter = adapterFor(fake);
+  const task = makeTask();
+  const first = await openExample(adapter, task);
+  assert.equal(first.ok, true);
+  assert.equal(fake.calls.open, 1);
+  const oldRecord = task.browser.tabs.get("search:0");
+  assert.equal(oldRecord.url, "https://example.com/a");
+
+  fake.state.closeError = new Error("close failed");
+  const replacement = await adapter.openTab(task, {
+    slot: "search:0",
+    url: "https://example.com/b",
+    allowedHosts: ["example.com"],
+    timeoutMs: 2000,
+    headed: false,
+  });
+  assert.equal(replacement.ok, false);
+  assert.equal(replacement.code, "close_failed");
+  assert.equal(replacement.stage, "replace");
+  assert.equal(replacement.retryable, true);
+  assert.equal(fake.calls.open, 1);
+  assert.equal(fake.names().length, 1);
+  assert.equal(task.browser.tabs.size, 1);
+  assert.equal(task.browser.tabs.get("search:0").url, "https://example.com/a");
+
+  const replacementAgain = await adapter.openTab(task, {
+    slot: "search:0",
+    url: "https://example.com/b",
+    allowedHosts: ["example.com"],
+    timeoutMs: 2000,
+    headed: false,
+  });
+  assert.equal(replacementAgain.ok, false);
+  assert.equal(replacementAgain.code, "close_failed");
+  assert.equal(fake.calls.open, 1);
+  assert.equal(fake.names().length, 1);
+  assert.equal(task.browser.tabs.size, 1);
+
+  fake.state.closeError = null;
+  const released = await adapter.releaseTabs(task, { reason: "retry" });
+  assert.equal(released.failed, 0);
+  assert.deepEqual(fake.names(), []);
+  assert.equal(task.browser.tabs.size, 0);
+});
+
+test("C02-R2 replacement never closes a foreign target with a reused name", async () => {
+  const fake = createFakeBrowser();
+  const adapter = adapterFor(fake);
+  const task = makeTask();
+  const first = await openExample(adapter, task);
+  assert.equal(first.ok, true);
+  const record = task.browser.tabs.get("search:0");
+  fake.records.get(record.name).targetId = "FOREIGN-TARGET";
+
+  const replaced = await adapter.openTab(task, {
+    slot: "search:0",
+    url: "https://example.com/b",
+    allowedHosts: ["example.com"],
+    timeoutMs: 2000,
+    headed: false,
+  });
+  assert.equal(replaced.ok, true);
+  assert.equal(fake.calls.close, 0);
+  assert.equal(fake.names().length, 2);
+  assert.equal(fake.records.get(record.name).targetId, "FOREIGN-TARGET");
+
+  const released = await adapter.releaseTabs(task, { reason: "test" });
+  assert.equal(released.closed, 1);
+  assert.equal(fake.records.has(record.name), true);
+  fake.records.delete(record.name);
+});
+
+test("C02-R3 a blocked stylesheet does not invalidate the main document", async () => {
+  const fake = createFakeBrowser();
+  fake.state.requestsOnGoto = [
+    {
+      url: "https://example.com/a",
+      resourceType: "document",
+      status: 200,
+      failureText: null,
+    },
+    {
+      url: "https://cdn.example.net/style.css",
+      resourceType: "stylesheet",
+      failureText: "blocked by allowed_domains",
+    },
+  ];
+  const adapter = adapterFor(fake);
+  const task = makeTask();
+  const opened = await openExample(adapter, task, { url: "https://example.com/a#frag" });
+  assert.equal(opened.ok, true);
+  assert.equal(fake.calls.clearRequests, 1);
+  assert.deepEqual(opened.navigation.blockedSubresources, [
+    { origin: "https://cdn.example.net", resourceType: "stylesheet" },
+  ]);
+  assert.equal(fake.names().length, 1);
+  assert.equal(task.browser.tabs.size, 1);
+  await adapter.releaseTabs(task, { reason: "test" });
+  assert.deepEqual(fake.names(), []);
+});
+
+test("C02-R3 a blocked iframe document does not invalidate the main document", async () => {
+  const fake = createFakeBrowser();
+  fake.state.requestsOnGoto = [
+    {
+      url: "https://example.com/a",
+      resourceType: "document",
+      status: 200,
+      failureText: null,
+    },
+    {
+      url: "http://127.0.0.1:1/frame",
+      resourceType: "document",
+      failureText: "blocked by allowed_domains",
+    },
+  ];
+  const adapter = adapterFor(fake);
+  const task = makeTask();
+  const opened = await openExample(adapter, task);
+  assert.equal(opened.ok, true);
+  assert.deepEqual(opened.navigation.blockedSubresources, [
+    { origin: "http://127.0.0.1:1", resourceType: "document" },
+  ]);
+  assert.equal(task.browser.tabs.size, 1);
+  await adapter.releaseTabs(task, { reason: "test" });
+});
+
+test("C02-R3 request history from before the navigation is ignored", async () => {
+  const fake = createFakeBrowser();
+  fake.state.requests = [
+    {
+      url: "http://127.0.0.1:1/old",
+      resourceType: "document",
+      failureText: "blocked by allowed_domains",
+    },
+  ];
+  fake.state.requestsOnGoto = [
+    {
+      url: "https://example.com/a",
+      resourceType: "document",
+      status: 200,
+      failureText: null,
+    },
+  ];
+  const adapter = adapterFor(fake);
+  const task = makeTask();
+  const opened = await openExample(adapter, task);
+  assert.equal(opened.ok, true);
+  assert.deepEqual(opened.navigation.blockedSubresources, []);
+  assert.equal(fake.calls.clearRequests, 1);
+  await adapter.releaseTabs(task, { reason: "test" });
 });
 
 test("manual detectors use DOM widgets, not a word from article text", () => {

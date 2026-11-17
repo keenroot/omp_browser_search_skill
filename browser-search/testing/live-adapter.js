@@ -12,6 +12,10 @@ const popupHtml = `<!doctype html><html><head><title>Popup fixture</title></head
 <a id="win" target="_blank" href="http://127.0.0.1:1/pop">pop</a>
 </body></html>`;
 
+const subresourceHtml = `<!doctype html><html><head><title>Subresource fixture</title>
+<link rel="stylesheet" href="https://cdn.example.net/style.css">
+</head><body><iframe src="http://127.0.0.1:1/frame"></iframe><p>main document</p></body></html>`;
+
 function taskFor(seq) {
   return createTask({
     id: `t_${String(seq).padStart(16, "0")}`,
@@ -116,6 +120,33 @@ export async function runAdapterChecks({ browser, headed = false } = {}) {
       blockedRequests: redirect.blockedRequests,
       tabsAfter: (await browser.tabs()).map((tab) => tab.name).sort(),
     };
+
+    const subTask = taskFor((seq += 1));
+    const sub = await adapter.openTab(subTask, {
+      slot: "search:0",
+      url: "https://fixture.test/subresources",
+      allowedHosts: ["fixture.test"],
+      timeoutMs: 15000,
+      routes: [
+        {
+          pattern: "https://fixture.test/subresources",
+          options: { status: 200, contentType: "text/html", body: subresourceHtml },
+        },
+      ],
+    });
+    out.checks.R3subresources = {
+      ok: sub.ok,
+      code: sub.code ?? null,
+      blockedSubresources: sub.navigation?.blockedSubresources ?? null,
+      tabsAfter: (await browser.tabs()).map((tab) => tab.name).sort(),
+    };
+    if (sub.ok) {
+      const page = await adapter.readPage(sub.record, { timeoutMs: 5000 });
+      out.checks.R3subresources.mainText = page.ok
+        ? page.snapshot.text.slice(0, 80)
+        : page.error?.code ?? null;
+    }
+    await adapter.releaseTabs(subTask, { reason: "test" });
 
     const popupTask = taskFor((seq += 1));
     const popup = await adapter.openTab(popupTask, {

@@ -140,12 +140,16 @@ export function createFacade(options = {}) {
 
   // Close tabs that no longer serve a pending manual action. Cleanup failures
   // are recorded on the task and never replace the operation's own result.
-  async function releaseExceptPending(task, operation) {
+  async function releaseExceptPending(task) {
     if (!browserAdapter || !task || !task.browser) {
       return null;
     }
-    const keep =
-      task.pending && operation && operation.pendingSlot ? operation.pendingSlot : null;
+    const pendingOperation = task.pending
+      ? task.operations.get(task.pending.operationId)
+      : null;
+    const keep = pendingOperation && pendingOperation.pendingSlot
+      ? pendingOperation.pendingSlot
+      : null;
     try {
       return await browserAdapter.releaseTabs(task, { except: keep, reason: "operation_end" });
     } catch (cause) {
@@ -537,6 +541,7 @@ export function createFacade(options = {}) {
 
     let task;
     let operation = null;
+    let ownsLock = false;
     try {
       if (taskId === undefined) {
         if (registry.liveTask()) {
@@ -594,6 +599,7 @@ export function createFacade(options = {}) {
       if (!beginOperation(task)) {
         return failBusy(task, startedAtMs);
       }
+      ownsLock = true;
 
       if (remainingWorkMs(task.activeMs, limits) <= 0) {
         return failNow(
@@ -635,8 +641,10 @@ export function createFacade(options = {}) {
       };
       return await runSearchLoop(task, operation, startedAtMs, resumeState, null);
     } finally {
-      await releaseExceptPending(task, operation);
-      endOperation(task);
+      if (ownsLock) {
+        await releaseExceptPending(task);
+        endOperation(task);
+      }
     }
   }
 
@@ -1090,7 +1098,7 @@ export function createFacade(options = {}) {
       adapterError,
     });
     } finally {
-      await releaseExceptPending(task, operation);
+      await releaseExceptPending(task);
       endOperation(task);
     }
   }
@@ -1463,7 +1471,7 @@ export function createFacade(options = {}) {
       }
       return await resumeSearch(task, operation, startedAtMs);
     } finally {
-      await releaseExceptPending(task, operation);
+      await releaseExceptPending(task);
       endOperation(task);
     }
   }
