@@ -1,7 +1,7 @@
 # Отчёт CONTRACT_00
 
-Статус: BLOCKED
-Дата: 2026-11-17 (первая версия 2026-11-16; переработан по первому ревью R1–R4 и повторному ревью R1/R5/R6, `00-review.md`; **повторная проверка на OMP 18.22.0 — раздел ниже «Результат»**)
+Статус: BLOCKED (по состоянию на review 03; **обновлено 2026-11-17**: блокер S04 снят с MVP решением пользователя 01 — видимый workflow проверен, новый S04 PASS, см. раздел «Решение 01»; старый S04 FAIL сохранён как результат старого требования; окончательный статус контракта 00 — на принятии REVIEWER)
+Дата: 2026-11-17 (первая версия 2026-11-16; переработан по первому ревью R1–R4 и повторному ревью R1/R5/R6, `00-review.md`; **повторная проверка на OMP 18.22.0 — раздел ниже «Результат»**; решение 01 — раздел «Решение 01» + `01-visible-gpu.md`)
 Среда: OMP **18.22.0** (бинарь `~/.local/bin/omp`, обновлён 2026-11-17 19:24; первоначальный прогон S00–S07 — на 18.21.0, результаты по версиям разделены в отчёте); JS-ядро Eval — bundled Bun 1.4.4; managed Chromium — Chrome for Testing 150.0.7871.24 (`~/.omp/puppeteer/chrome/linux-150.0.7871.24`); ОС Ubuntu, x86_64, графический дисплей. Модель для поведенческих проверок: Qwen 3.8 27B Q5 (локальная, в этой же сессии OMP). Ручное участие пользователя: да (S03, подтверждено).
 
 Источники: документация установленной версии (omp://tools/eval.md, omp://tools/browser.md); исходники — тег `v18.21.0` (6f03614d) в `github.com/can1357/oh-my-pi`. Отличие от плана v2: план фиксировал локальную версию 18.20.2; фактически 18.21.0, затем 18.22.0. Для 18.22.0 исходники не анализировались — только доки + live-повтор ключевых проверок (S00/S01, S04, redirect-проба).
@@ -51,13 +51,27 @@
 - `tab.url()` сразу после throw на 18.22.0 вернул прежний разрешённый URL (тайминг; в раунде 18.21.0 фиксировалось конечное `chrome-error://chromewebdata/` — зависимость от тайминга уже описана в S07).
 - S04 на 18.22.0: тот же fixture `manual-pause.html`, маркеры `CHL-SECRET-1822` / `M-1822` / `STORAGE-1822`; CAPTCHA не провоцировалась.
 
+## Решение 01: видимый Chromium и GPU (2026-11-17)
+
+Пользовательское решение `DECISION_01_VISIBLE_GPU.md` (коммит `96f5bd4`) после повторной проверки 18.22.0: разрешён старт задачи сразу с `headed:true`; сохранение challenge/document при паузе остаётся требованием; перезапуск challenge как fallback — запрещён; live show/hide больше не обязателен для MVP; GPU отключать, «если возможно поддерживаемым способом». Детали, доказательства и исполняемые ячейки — в `01-visible-gpu.md` и runbook S09. Кратко:
+
+| Пункт | Итог |
+|---|---|
+| R7 (повторная загрузка загрузчика в свежем Eval) | **PASS**: `reset:true` + отдельный `%load /tmp/<trace>/bootstrap.js` (вне cwd, md5 = workspace) → `{"ok":true,"lib":"00.1"}`; в следующей ячейке `libVersion:"00.1"`, `fingerprint("тест")` → `{length:4,sum:358}`, `echoData` — roundtrip; свежесть ядра доказана отсутствием глобала `__cellProbe` из S02. Расхождение: строка S00 runbook `sum:716` — историческая запись, пересчёт даёт 358 (не тронута) |
+| Новый S04 (headed с начала → пауза → ручное действие → resume → cleanup) | **PASS**: state (document-глобалы + форма + localStorage) сохранён между вызовами и через ручное действие в видимом окне (пользователь: `V4X9Q`/`punk`, `ask`); resume без reload (loadedAt document-глобала неизменён); своя вкладка закрыта, посторонняя контрольная (example.org) сохранилась (тот же targetId), `tabs()` → `[]`. CAPTCHA не провоцировалась |
+| GPU managed-режим | **UNAVAILABLE**: доки 18.22.0 — `argv` «applies only» к spawned executable path, у Managed Chromium опций запуска нет; live — свежий managed-запуск с `argv:["--disable-gpu"]` флаг **не** передал (cmdline нового browser-процесса PID <redacted>, WebGL = аппаратный NVIDIA `ANGLE … NVIDIA GPU … OpenGL 4.5.0`, gpu-process запущен; baseline PID <redacted> — то же). Effective: аппаратный GPU. «GPU отключён» не заявляю, режим (managed) не менял |
+| GPU candidate (spawned executable path + `argv`) | **NOT_RUN**: Chrome for Testing без `--no-sandbox` на этой системе не стартует (zygote FATAL «No usable sandbox!», AppArmor/user-ns; тот же признак, что заставляет OMP запускать managed с `--no-sandbox`); решение 01 sandbox-флаги не разрешает. Остался кандидатом под отдельное проектное решение (ownership/lifecycle/профиль) |
+
+Старый S04 (live-показ hidden-вкладки) сохранён выше как FAIL **старого** требования; по решению 01 он больше не блокирует MVP — проверено, что новый обязательный критерий («сохранить страницу при ручной паузе») выполняется. Отклонение, зафиксированное в `01-visible-gpu.md`: SIGTERM пустого shared headed-браузера (0 вкладок) ради fresh managed launch для argv-теста — цель: проверка аргументов запуска (п. 3 решения), не «удаление окна».
+
 ## Изменённые файлы
 
 - `spikes/omp-browser-search/bootstrap.js`, `spike-lib/lib.js` — загрузчик и доверенный хелпер (шаблон скила).
 - `spikes/omp-browser-search/fixtures/manual-pause.html`, `popup.html`, `download.html`, `spike-payload.txt` — тестовые экраны.
-- `spikes/omp-browser-search/runbook.md` — точная последовательность вызовов S00–S05 + S07 (исполняемые ячейки повторного раунда по R1/R5/R6).
+- `spikes/omp-browser-search/runbook.md` — точная последовательность вызовов S00–S05 + S07 (исполняемые ячейки повторного раунда по R1/R5/R6) + S09 (решение 01: R7, GPU, новый S04).
 - `spikes/omp-browser-search/observations/observations.json` — обезличенные признаки (query — только отпечаток).
 - `spikes/omp-browser-search/observations/downloads/spike-download.txt` — артефакт проверки скачивания.
+- `implementation_reports/01-visible-gpu.md` — отчёт решения 01 (видимый workflow + GPU).
 - `implementation_reports/STATE.md` — обновлён.
 
 ## Проверки
@@ -120,6 +134,7 @@ Live-проверки: запрос — нейтральный техничес�
 - Доки о main world для `page.*` в `tab.run` подтверждены проверкой (ранее ошибочно заявлено как расхождение — исправлено по R3).
 
 ### Блокер S04 (факты + варианты; «показать → закрыть» снят)
+**Статус (2026-11-17):** проектное решение получено — `DECISION_01_VISIBLE_GPU.md`: выбран вариант 1 (старт сразу `headed:true`), live show/hide снят с MVP; видимый workflow проверен (новый S04 PASS, `01-visible-gpu.md`), GPU в managed-режиме отключить невозможно (UNAVAILABLE, обосновано). Ниже — факты и варианты **старого** требования, сохранены как история.
 Факты: (а) показать окно — только при open (`headed:true`); (б) live-скрытие/показ окна managed Chromium на Linux отсутствует; (в) close+reopen теряет document, форму и localStorage (разные профили visible/hidden) — воспроизведено для основного случая «hidden-вкладка с challenge → показать» (раздел S04). **Повторная проверка на OMP 18.22.0 (2026-11-17): все три факта подтверждаются без изменений (та же ошибка, тот же loss state, те же два профиля; API show/hide отсутствует) — раздел «Повторная проверка на OMP 18.22.0».**
 Варианты (для каждого: откуда берётся видимая страница / что сохраняется / что меняется):
 1. **Старт сразу `headed:true`** (видимое окно с начала операции): видимая страница — та, что открыта (нет перехода hidden→visible); challenge/document/cookies сохраняются до close; требование «по умолчанию headless, показать при паузе» **меняется** на «окно открыто всё время ручной фазы»; окно остаётся перед пользователем до close (до 10 мин по бюджету). Работоспособность пути подтверждена (S03), но это изменение продукта — решение пользователя.
@@ -150,4 +165,4 @@ Live-проверки: запрос — нейтральный техничес�
 
 ## Передача следующему этапу
 
-Прочитать: этот отчёт (S07-детали, S04-варианты, reader-policy), `spikes/omp-browser-search/runbook.md` (S00–S05 + S07.1–S07.5, исполняемые ячейки), `spikes/omp-browser-search/observations/observations.json` (признаки движков, failure-тексты, хосты). Доступны: bootstrap `spikes/omp-browser-search/bootstrap.js` (загрузчик + facade), fixtures. Требование к пользователю: проектное решение по S04 (варианты 1–4) и принятие остаточных рисков reader-policy (цепочка разрешения ссылок проверена, см. раздел reader-policy; остаточные пробелы: DNS rebinding, exfiltration на разрешённый хост, untracked попапы, downloads) — оба решения не зависят друг от друга; контракт 01 не начат.
+Прочитать: этот отчёт (S07-детали, S04-варианты, reader-policy, раздел «Решение 01»), `implementation_reports/01-visible-gpu.md` (видимый workflow + GPU: доки/live/candidate), `spikes/omp-browser-search/runbook.md` (S00–S05 + S07.1–S07.5 + S09.1–S09.4, исполняемые ячейки), `spikes/omp-browser-search/observations/observations.json` (признаки движков, failure-тексты, хосты). Доступны: bootstrap `spikes/omp-browser-search/bootstrap.js` (загрузчик + facade, проверять `.libVersion`), fixtures. Решено пользователем: S04 — видимый workflow (решение 01, проверен). Требование к пользователю остаётся одно: принятие остаточных рисков reader-policy (цепочка разрешения ссылок проверена, см. раздел reader-policy; остаточные пробелы: DNS rebinding, exfiltration на разрешённый хост, untracked попапы, downloads). Контракт 01 не начат.

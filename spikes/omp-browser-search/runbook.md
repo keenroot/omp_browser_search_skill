@@ -1,4 +1,4 @@
-# Runbook контракта 00: точная последовательность вызовов OMP (S00–S05 + S07 по R1/R5/R6 + S08 — повтор на OMP 18.22.0)
+# Runbook контракта 00: точная последовательность вызовов OMP (S00–S05 + S07 по R1/R5/R6 + S08 — повтор на OMP 18.22.0 + S09 — решение 01)
 
 Все вызовы — инструмент `eval`, `language: "js"`. Среда: OMP 18.21.0 (S00–S07), повтор 18.22.0 (S08); JS-ядро — bundled Bun 1.4.4,
 managed Chromium = Chrome for Testing 150.0.7871.24 (`~/.omp/puppeteer/chrome/linux-150.0.7871.24`),
@@ -414,3 +414,178 @@ print("CLEANUP:", JSON.stringify(await browser.tabs()));
 `navErr: net::ERR_BLOCKED_BY_CLIENT at http://127.0.0.1:45672/redir`. `finalUrl` сразу после throw — прежний
 разрешённый URL (тайминг; на 18.21.0 фиксировалось конечное `chrome-error://chromewebdata/` — см. S07.2).
 Механизм reader-policy на 18.22.0 подтверждён. Cleanup: вкладка закрыта, сервер остановлен, `tabs()` → `[]`.
+
+## S09 — Решение 01: видимый Chromium и GPU (2026-11-17, исполняемые ячейки; все выполнены)
+
+Контекст: OMP 18.22.0 (сессия на нём), managed Chromium 150.0.7871.24, графический дисплей, машина с аппаратными GPU
+(2× NVIDIA GPU, hardware-accelerated). CAPTCHA не провоцировалась;
+все страницы — контролируемые (file:// fixture, about:blank, chrome://gpu, example.org). Отчёты: `01-visible-gpu.md`,
+раздел «Решение 01» в `00-runtime.md`.
+
+### S09.1 R7: повторная загрузка загрузчика в свежем JS Eval (исполняемые ячейки; выполнены 2026-11-17)
+Подготовка (bash):
+```bash
+mkdir -p /tmp/<trace>/spike-lib
+cp spikes/omp-browser-search/bootstrap.js /tmp/<trace>/
+cp spikes/omp-browser-search/spike-lib/lib.js /tmp/<trace>/spike-lib/
+md5sum /tmp/<trace>/bootstrap.js spikes/omp-browser-search/bootstrap.js  # совпадает
+```
+Вызов 1 (исполняемая ячейка; `reset:true` = свежее ядро, `%load` — единственный код в ячейке):
+`eval {language:"js", reset:true, code: "%load /tmp/<trace>/bootstrap.js"}`
+→ `{"ok":true,"lib":"00.1"}`. Путь вне cwd; относительный импорт `./spike-lib/lib.js` разрешён от каталога скрипта.
+
+Вызов 2 (исполняемая ячейка, то же ядро):
+```js
+const fresh = {
+  oldKernelGlobalGone: globalThis.__cellProbe === undefined, // S02-маркер старого ядра — должен исчезнуть после reset
+  facade: !!globalThis.__spike,
+  libVersion: globalThis.__spike?.libVersion,
+  schemaVersion: globalThis.__spike?.schemaVersion,
+  fpTest: globalThis.__spike?.fingerprint("тест"),
+  echo: globalThis.__spike?.echoData({ n: 1, s: "пробел и 'кавычка'" }),
+};
+print(JSON.stringify(fresh));
+```
+→ `{"oldKernelGlobalGone":true,"facade":true,"libVersion":"00.1","schemaVersion":1,"fpTest":{"length":4,"sum":358},"echo":{"roundtrip":{"n":1,"s":"пробел и 'кавычка'"}}}`.
+R7 = PASS. Примечание: строка S00 (раунд 18.21.0) записывает для «тест» `sum:716` — историческая запись,
+пересчёт кодовых точек даёт 358 (1090%997=93; +1077→173; +1089→265; +1090→358); строка S00 не тронута.
+
+### S09.2 GPU baseline: managed headed без argv (исполняемая ячейка; выполнена 2026-11-17)
+```js
+const base = await browser.open({ name: "spike1822gpu", app: "chromium", headed: true, url: "about:blank", timeout: 60 });
+const webgl = await base.evaluate(() => {
+  const c = document.createElement("canvas");
+  const gl = c.getContext("webgl");
+  if (!gl) return { context: null };
+  const ext = gl.getExtension("WEBGL_debug_renderer_info");
+  return { context: "ok",
+           vendor: ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
+           renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) };
+});
+print("baseline webgl:", JSON.stringify(webgl));
+await base.goto("chrome://gpu", { timeout: 60 });
+const gpu = await base.evaluate(() => {
+  const sr = document.querySelector("info-view").shadowRoot; // chrome://gpu (Chrome 150) держит текст в shadow DOM
+  const lines = sr.textContent.split("\n").map(s => s.trim()).filter(Boolean);
+  return { summary: lines.filter(l => /GPU Info|Canvas:|Compositing:|WebGL:|Rasterization:|OpenGL:/.test(l)).slice(0, 8),
+           gpus: lines.filter(l => /^GPU\d/.test(l)).slice(0, 2) };
+});
+print("baseline chrome://gpu:", JSON.stringify(gpu, null, 1));
+```
+Фактический результат: `Opened tab "spike1822gpu" on headless browser (visible, shared)`; webgl —
+`ANGLE (NVIDIA Corporation, NVIDIA GeForce GPU/PCIe/SSE2, OpenGL 4.5.0)`; chrome://gpu —
+Canvas/Compositing/Rasterization/WebGL/WebGPU: **Hardware accelerated**, GPU0 `VENDOR=<redacted>, DEVICE=<redacted>, DRIVER_VERSION=<redacted> *ACTIVE*`.
+Аргументы browser-процесса (PID <redacted>, профиль `<profile>`, `/proc/<pid>/cmdline`): без `--disable-gpu`,
+без `--use-angle`; хвост: `--no-sandbox --disable-setuid-sandbox --disable-blink-features=AutomationControlled
+--allow-file-access-from-files --hide-scrollbars --window-size=1365,768 --no-startup-window --remote-debugging-port=0 about:blank`.
+(Для справки: headless shared-процесс OMP запускает с `--use-angle=swiftshader-webgl` — software WebGL.)
+
+### S09.3 GPU: argv у managed Chromium (исполняемые ячейки + bash; выполнены 2026-11-17)
+Документация 18.22.0: таблица Open options — `argv` только в строке `app` («argv supplies extra CLI args for an
+executable path»); Browser modes: «**Spawned (app executable path):** … `argv` applies only here»; у Managed Chromium
+опций запуска нет. Live-проверка гипотезы «а вдруг argv передаётся и managed»:
+
+1. `const t = browser.tab("spike1822gpu"); await t.close({ kill: true, timeout: 30 });` → `Released managed tab "spike1822gpu"`, `tabs()` → `[]`;
+   **shared-процесс НЕ завершился** (PID <redacted> жив) — у managed-режима API перезапуска shared-браузера нет.
+2. Отклонение (зафиксировано в отчёте): `kill <redacted>` (bash) — процесс был **пуст** (`tabs()` → `[]`); цель — fresh managed
+   launch для проверки аргументов запуска (п. 3 решения), не «удаление окна». Daemon сам запускает browser при следующем open.
+3. (Исполняемая ячейка)
+```js
+const t2 = await browser.open({ name: "spike1822gpu2", app: "chromium", headed: true, url: "about:blank", argv: ["--disable-gpu"], timeout: 90 });
+const webgl = await t2.evaluate(() => {
+  const c = document.createElement("canvas");
+  const gl = c.getContext("webgl");
+  if (!gl) return { context: null };
+  const ext = gl.getExtension("WEBGL_debug_renderer_info");
+  return { context: "ok", renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) };
+});
+print("argv-tab webgl:", JSON.stringify(webgl));
+```
+→ `Opened tab "spike1822gpu2" on headless browser (visible, shared)`; webgl — тот же `ANGLE (NVIDIA … NVIDIA GPU …)`.
+4. (bash) Новый browser-процесс: PID <redacted> (профиль `<profile>`); в `/proc/<redacted>/cmdline`
+   **`--disable-gpu` отсутствует**; gpu-process запущен (PID <redacted>).
+
+Вывод: `argv` при `app:"chromium"` **игнорируется** (совпадает с доками). GPU в managed-режиме — `UNAVAILABLE`;
+effective: аппаратный GPU. Вкладка `spike1822gpu2` дальше использована как видимая вкладка S09.4.
+
+### S09.4 GPU candidate: spawned executable path + argv (исполняемая ячейка; NOT_RUN — окружение; 2026-11-17)
+```js
+let spawn;
+try {
+  spawn = await browser.open({
+    name: "spike1822gpu3",
+    app: "~/.omp/puppeteer/chrome/linux-150.0.7871.24/chrome-linux64/chrome",
+    argv: ["--disable-gpu", "--window-size=1280,800"],
+    url: "about:blank",
+    timeout: 90,
+  });
+} catch (e) { print("spawn open error:", String((e && e.message) || e)); }
+```
+→ `spawn open error: Failed to attach to chrome on http://127.0.0.1:45987: Timed out waiting for CDP endpoint`.
+Диагноз (bash, не OMP): ручной запуск того же бинаря `chrome --headless=new --disable-gpu --no-first-run
+--user-data-dir=/tmp/<trace> --dump-dom about:blank` → zygote FATAL
+`No usable sandbox! … Ubuntu … disabled unprivileged user namespaces with AppArmor … try using --no-sandbox`.
+На этой системе Chromium без `--no-sandbox` не стартует (тот же признак, что у managed-запуска OMP); решение 01
+sandbox-флаги не разрешает → candidate NOT_RUN. OMP при попытке создал свой профиль
+`~/.omp/browser-profiles/<profile>` (оставлен — состояние OMP). /tmp-профиль диагноза удалён.
+
+### S09.5 Новый S04: видимый workflow (исполняемые ячейки; выполнены 2026-11-17, с ручным участием)
+Вызов A (исполняемая ячейка; пауза после неё):
+```js
+const ctrl = await browser.open({ name: "spike1822ctrl2", app: "chromium", url: "https://example.org/", wait_until: "load", timeout: 60 });
+const vis = browser.tab("spike1822gpu2");
+await vis.goto("file://<repo>/spikes/omp-browser-search/fixtures/manual-pause.html", { timeout: 60 });
+const st = await vis.evaluate(() => {
+  window.__s04b = { marker: "CHL-SECRET-1822B", loadedAt: Date.now() };
+  document.getElementById("marker").value = "M-1822B";
+  document.getElementById("note").value = "N-1822B";
+  localStorage.setItem("spike1822b", "STORAGE-1822B");
+  return { doc: window.__s04b, field: document.getElementById("marker").value,
+           storage: localStorage.getItem("spike1822b"), status: document.getElementById("status").dataset.submitted };
+});
+print("state after setup:", JSON.stringify(st));
+print("tabs:", JSON.stringify(await browser.tabs()));
+```
+→ control-вкладка открыта (hidden, shared, example.org); `state after setup`: `doc:{marker:"CHL-SECRET-1822B",loadedAt:1794939181903}`,
+field `M-1822B`, storage `STORAGE-1822B`, status `false`. Конец вызова = **пауза**.
+
+Ручное действие (координация через `ask`): пользователь в **видимом** окне (заголовок «Spike manual pause») ввёл в поле
+«маркер» `V4X9Q`, в «заметка» — `punk`, нажал «Отправить» (под формой «отправлено»); окно не закрывал. Подтверждено через `ask`.
+
+Вызов B (исполняемая ячейка; resume):
+```js
+const vis = browser.tab("spike1822gpu2");
+const st = await vis.evaluate(() => ({
+  doc: window.__s04b ?? undefined,
+  marker: document.getElementById("marker").value,
+  note: document.getElementById("note").value,
+  status: document.getElementById("status").dataset.submitted,
+  statusMarker: document.getElementById("status").dataset.marker ?? null,
+  storage: localStorage.getItem("spike1822b"),
+  url: location.href,
+}));
+const verdict = {
+  noReload_docMarkerIntact: st.doc?.marker === "CHL-SECRET-1822B",
+  noReload_loadedAtUnchanged: st.doc?.loadedAt === 1794939181903,
+  manualInput_seen: st.marker === "V4X9Q",
+  formSubmitted: st.status === "true" && st.statusMarker === "V4X9Q",
+  storagePreserved: st.storage === "STORAGE-1822B",
+  samePage: st.url === "file://<repo>/spikes/omp-browser-search/fixtures/manual-pause.html",
+};
+print("resume state:", JSON.stringify(st));
+print("verdict:", JSON.stringify(verdict));
+```
+→ verdict: все 6 `true` (document-глобалы intact — **без reload**; ручные `V4X9Q`/`punk` видны; форма отправлена;
+localStorage сохранён; страница та же).
+
+Вызов C (исполняемая ячейка; cleanup):
+```js
+await browser.close({ name: "spike1822gpu2", timeout: 30 });
+const afterOwn = await browser.tabs();
+print("after own close:", JSON.stringify(afterOwn));
+const ctrlSurvived = afterOwn.some(t => t.name === "spike1822ctrl2" && t.url === "https://example.org/" && t.title === "Example Domain");
+await browser.close({ name: "spike1822ctrl2", timeout: 30 });
+print("CLEANUP:", JSON.stringify(await browser.tabs()), "ctrlSurvivedBeforeOwnClose:", ctrlSurvived);
+```
+→ после close своей вкладки control-вкладка жива (тот же targetId `8403984054C7F0572A94C4955BA9D4A7`, url/title без
+изменений) — `ctrlSurvivedBeforeOwnClose:true`; после close control — `CLEANUP: []`. Новый S04 = PASS.
