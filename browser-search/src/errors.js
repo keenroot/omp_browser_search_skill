@@ -81,6 +81,7 @@ export function isUrlStatus(value) {
 }
 
 export function makeError(code, message) {
-  const bounded = truncateText(collapseSingleLine(message), LIMITS.errorMessageMaxChars);
-  return { code: String(code), message: bounded.text || String(code) };
+  const boundedMessage = truncateText(collapseSingleLine(message), LIMITS.errorMessageMaxChars);
+  const boundedCode = truncateText(collapseSingleLine(String(code)), LIMITS.errorCodeMaxChars);
+  return { code: boundedCode.text || "error", message: boundedMessage.text || String(code) };
 }

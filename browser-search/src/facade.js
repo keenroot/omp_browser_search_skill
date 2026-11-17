@@ -80,6 +80,20 @@ export function createFacade(options = {}) {
     return engineNames.some((engine) => adapterFor(engine) !== null);
   }
 
+  // Remaining browser work for the current invocation, counting time already
+  // spent in this call but not wall time spent waiting for the user.
+  function remainingOperationMs(task, startedAtMs) {
+    const now = nowMs();
+    const elapsed = Math.max(0, now - startedAtMs);
+    return remainingWorkMs(task.activeMs + elapsed, limits);
+  }
+
+  function stageBudget(task, startedAtMs) {
+    const now = nowMs();
+    const remainingMs = remainingWorkMs(task.activeMs + Math.max(0, now - startedAtMs), limits);
+    return { remainingMs, deadlineAtMs: now + remainingMs };
+  }
+
   function noteActivity(task, startedAtMs) {
     const finishedAtMs = nowMs();
     if (task) {
@@ -126,7 +140,7 @@ export function createFacade(options = {}) {
     });
   }
 
-  function notAttemptedOutcome(engine, message = null) {
+  function notAttemptedOutcome(engine, message = null, code = CODES.ADAPTER_UNAVAILABLE) {
     return {
       engine,
       status: ENGINE_STATUS.NOT_ATTEMPTED,
@@ -134,7 +148,7 @@ export function createFacade(options = {}) {
       returnedCount: 0,
       durationMs: 0,
       results: [],
-      error: message ? makeError(CODES.ADAPTER_UNAVAILABLE, message) : null,
+      error: message ? makeError(code, message) : null,
       pending: null,
       pendingState: null,
     };
@@ -196,12 +210,20 @@ export function createFacade(options = {}) {
     };
   }
 
-  async function runEngineSearch(engine, query, limitPerEngine, task) {
+  async function runEngineSearch(engine, query, limitPerEngine, task, operationStartedAtMs) {
     const adapter = adapterFor(engine);
     if (!adapter) {
       return notAttemptedOutcome(engine, `no adapter installed for ${engine}`);
     }
-    const startedAtMs = nowMs();
+    const budget = stageBudget(task, operationStartedAtMs);
+    if (budget.remainingMs <= 0) {
+      return notAttemptedOutcome(
+        engine,
+        "task active time is exhausted",
+        CODES.BUDGET_EXHAUSTED,
+      );
+    }
+    const adapterStartedAtMs = nowMs();
     let raw;
     try {
       raw = await adapter.search({
@@ -211,6 +233,8 @@ export function createFacade(options = {}) {
         query,
         limit: limitPerEngine,
         nowMs,
+        remainingMs: budget.remainingMs,
+        deadlineAtMs: budget.deadlineAtMs,
       });
     } catch (cause) {
       raw = {
@@ -221,10 +245,10 @@ export function createFacade(options = {}) {
         },
       };
     }
-    return normalizeEngineOutcome(engine, raw, nowMs() - startedAtMs, limitPerEngine);
+    return normalizeEngineOutcome(engine, raw, nowMs() - adapterStartedAtMs, limitPerEngine);
   }
 
-  function aggregateSearch(outcomes) {
+  function aggregateSearch(outcomes, timeExhausted = false) {
     if (outcomes.length === 0) {
       return {
         status: RESULT_STATUS.FAILED,
@@ -244,6 +268,12 @@ export function createFacade(options = {}) {
       (outcome) =>
         outcome.status === ENGINE_STATUS.OK || outcome.status === ENGINE_STATUS.EMPTY,
     );
+    if (timeExhausted) {
+      return {
+        status: succeeded.length > 0 ? RESULT_STATUS.PARTIAL : RESULT_STATUS.FAILED,
+        error: makeError(CODES.BUDGET_EXHAUSTED, "task active time is exhausted"),
+      };
+    }
     if (succeeded.length === outcomes.length) {
       return { status: RESULT_STATUS.OK };
     }
@@ -326,17 +356,76 @@ export function createFacade(options = {}) {
     });
   }
 
+  function appendNotAttempted(state, message = null, code = null) {
+    for (let index = state.outcomes.length; index < state.engineNames.length; index += 1) {
+      state.outcomes.push(
+        notAttemptedOutcome(
+          state.engineNames[index],
+          message,
+          code ?? CODES.ADAPTER_UNAVAILABLE,
+        ),
+      );
+    }
+    state.nextIndex = state.engineNames.length;
+  }
+
   async function runSearchLoop(task, operation, startedAtMs, resumeState, expiresAtMs) {
+    if (resumeState.timeExhausted !== true) {
+      resumeState.timeExhausted = false;
+    }
     for (let index = resumeState.nextIndex; index < resumeState.engineNames.length; index += 1) {
+      if (remainingOperationMs(task, startedAtMs) <= 0) {
+        appendNotAttempted(
+          resumeState,
+          "task active time is exhausted",
+          CODES.BUDGET_EXHAUSTED,
+        );
+        resumeState.timeExhausted = true;
+        break;
+      }
+
       const engine = resumeState.engineNames[index];
       const outcome = await runEngineSearch(
         engine,
         resumeState.query,
         resumeState.limitPerEngine,
         task,
+        startedAtMs,
       );
       resumeState.outcomes.push(outcome);
       resumeState.nextIndex = index + 1;
+
+      if (outcome.status === ENGINE_STATUS.CANCELLED) {
+        // User cancellation stops the whole operation; remaining engines are
+        // not attempted.
+        appendNotAttempted(resumeState);
+        break;
+      }
+
+      if (remainingOperationMs(task, startedAtMs) <= 0) {
+        if (outcome.status === ENGINE_STATUS.NEEDS_USER_ACTION) {
+          outcome.status = ENGINE_STATUS.BUDGET_EXHAUSTED;
+          outcome.error = makeError(CODES.BUDGET_EXHAUSTED, "task active time is exhausted");
+          outcome.pending = null;
+          outcome.pendingState = null;
+        }
+        const created = mergeEngineOutcome(
+          resumeState.acc,
+          outcome,
+          resumeState.limitPerEngine,
+          () => ids.sourceId(),
+        );
+        for (const doc of created) {
+          addSource(task, doc);
+        }
+        appendNotAttempted(
+          resumeState,
+          "task active time is exhausted",
+          CODES.BUDGET_EXHAUSTED,
+        );
+        resumeState.timeExhausted = true;
+        break;
+      }
 
       if (outcome.status === ENGINE_STATUS.NEEDS_USER_ACTION) {
         resumeState.pausedIndex = resumeState.outcomes.length - 1;
@@ -355,7 +444,7 @@ export function createFacade(options = {}) {
     }
 
     clearPending(task);
-    const aggregate = aggregateSearch(resumeState.outcomes);
+    const aggregate = aggregateSearch(resumeState.outcomes, resumeState.timeExhausted);
     const payload = searchPayload(resumeState.query, resumeState.outcomes, resumeState.acc);
     return finalize(task, operation, startedAtMs, aggregate.status, {
       error: aggregate.error,
@@ -462,6 +551,7 @@ export function createFacade(options = {}) {
       outcomes: [],
       acc: createMergeAccumulator(),
       pausedIndex: -1,
+      timeExhausted: false,
     };
     return runSearchLoop(task, operation, startedAtMs, resumeState, null);
   }
@@ -487,10 +577,10 @@ export function createFacade(options = {}) {
     return payload;
   }
 
-  function failedReadPayload(source, contentStatus) {
+  function failedReadPayload(source, contentStatus, requestedUrl = source.url) {
     return readPayload(source, {
       contentStatus,
-      requestedUrl: source.url,
+      requestedUrl,
       observedUrl: null,
       title: source.title,
       retrievedAt: null,
@@ -842,7 +932,8 @@ export function createFacade(options = {}) {
       }
     }
 
-    if (remainingWorkMs(task.activeMs, limits) <= 0) {
+    const budget = stageBudget(task, startedAtMs);
+    if (budget.remainingMs <= 0) {
       return finalize(task, operation, startedAtMs, RESULT_STATUS.FAILED, {
         error: makeError(CODES.BUDGET_EXHAUSTED, "task active time is exhausted"),
         payload: failedReadPayload(source, CONTENT_STATUS.BUDGET_EXHAUSTED),
@@ -879,6 +970,8 @@ export function createFacade(options = {}) {
         requestedUrl: source.url,
         diagnosticHref: source.diagnosticHref ?? null,
         nowMs,
+        remainingMs: budget.remainingMs,
+        deadlineAtMs: budget.deadlineAtMs,
       });
     } catch (cause) {
       adapterError = makeError(
@@ -886,6 +979,13 @@ export function createFacade(options = {}) {
         cause && cause.message ? String(cause.message) : "reader adapter threw",
       );
       raw = { contentStatus: CONTENT_STATUS.NAVIGATION_ERROR };
+    }
+
+    if (remainingOperationMs(task, startedAtMs) <= 0) {
+      return finalize(task, operation, startedAtMs, RESULT_STATUS.FAILED, {
+        error: makeError(CODES.BUDGET_EXHAUSTED, "task active time is exhausted"),
+        payload: failedReadPayload(source, CONTENT_STATUS.BUDGET_EXHAUSTED),
+      });
     }
 
     return completeReaderOutcome(task, operation, startedAtMs, source, normalizeReaderOutcome(raw), {
@@ -921,8 +1021,7 @@ export function createFacade(options = {}) {
     let payload = stored.payload;
     if (payload && typeof payload.text === "string" && payload.text !== "") {
       const requested = Array.from(payload.text).length;
-      const allowed = task.budget.consumeText(requested);
-      if (allowed < requested) {
+      if (task.budget.remainingTextChars() < requested) {
         return failNow(
           task,
           operation.id,
@@ -937,6 +1036,7 @@ export function createFacade(options = {}) {
           },
         );
       }
+      task.budget.consumeText(requested);
     }
     return finalize(task, operation, startedAtMs, stored.status, {
       error: stored.error,
@@ -962,18 +1062,11 @@ export function createFacade(options = {}) {
       markPendingFailed(task, operation, CODES.BUDGET_EXHAUSTED, "text budget is exhausted");
       return finalize(task, operation, startedAtMs, RESULT_STATUS.FAILED, {
         error: makeError(CODES.BUDGET_EXHAUSTED, "text budget is exhausted"),
-        payload: readPayload(source, {
-          contentStatus: CONTENT_STATUS.BUDGET_EXHAUSTED,
-          requestedUrl: resumeState.requestedUrl,
-          observedUrl: null,
-          title: source.title,
-          retrievedAt: null,
-          extractionMethod: "none",
-          text: "",
-          truncated: false,
-          sourceTruncated: false,
-          nextCursor: null,
-        }),
+        payload: failedReadPayload(
+          source,
+          CONTENT_STATUS.BUDGET_EXHAUSTED,
+          resumeState.requestedUrl,
+        ),
       });
     }
     if (!reader || typeof reader.resume !== "function") {
@@ -985,18 +1078,29 @@ export function createFacade(options = {}) {
       );
       return finalize(task, operation, startedAtMs, RESULT_STATUS.FAILED, {
         error: makeError(CODES.ADAPTER_UNAVAILABLE, "reader adapter cannot resume"),
-        payload: readPayload(source, {
-          contentStatus: CONTENT_STATUS.EXTRACTION_ERROR,
-          requestedUrl: resumeState.requestedUrl,
-          observedUrl: null,
-          title: source.title,
-          retrievedAt: null,
-          extractionMethod: "none",
-          text: "",
-          truncated: false,
-          sourceTruncated: false,
-          nextCursor: null,
-        }),
+        payload: failedReadPayload(
+          source,
+          CONTENT_STATUS.EXTRACTION_ERROR,
+          resumeState.requestedUrl,
+        ),
+      });
+    }
+
+    const budget = stageBudget(task, startedAtMs);
+    if (budget.remainingMs <= 0) {
+      markPendingFailed(
+        task,
+        operation,
+        CODES.BUDGET_EXHAUSTED,
+        "task active time is exhausted",
+      );
+      return finalize(task, operation, startedAtMs, RESULT_STATUS.FAILED, {
+        error: makeError(CODES.BUDGET_EXHAUSTED, "task active time is exhausted"),
+        payload: failedReadPayload(
+          source,
+          CONTENT_STATUS.BUDGET_EXHAUSTED,
+          resumeState.requestedUrl,
+        ),
       });
     }
 
@@ -1011,6 +1115,8 @@ export function createFacade(options = {}) {
         state: resumeState.pendingState,
         requestedUrl: resumeState.requestedUrl,
         nowMs,
+        remainingMs: budget.remainingMs,
+        deadlineAtMs: budget.deadlineAtMs,
       });
     } catch (cause) {
       adapterError = makeError(
@@ -1018,6 +1124,23 @@ export function createFacade(options = {}) {
         cause && cause.message ? String(cause.message) : "reader adapter threw",
       );
       raw = { contentStatus: CONTENT_STATUS.NAVIGATION_ERROR };
+    }
+
+    if (remainingOperationMs(task, startedAtMs) <= 0) {
+      markPendingFailed(
+        task,
+        operation,
+        CODES.BUDGET_EXHAUSTED,
+        "task active time is exhausted",
+      );
+      return finalize(task, operation, startedAtMs, RESULT_STATUS.FAILED, {
+        error: makeError(CODES.BUDGET_EXHAUSTED, "task active time is exhausted"),
+        payload: failedReadPayload(
+          source,
+          CONTENT_STATUS.BUDGET_EXHAUSTED,
+          resumeState.requestedUrl,
+        ),
+      });
     }
 
     task.pending = null;
@@ -1052,6 +1175,21 @@ export function createFacade(options = {}) {
           `adapter cannot resume ${paused.engine}`,
         );
       } else {
+        const budget = stageBudget(task, startedAtMs);
+        if (budget.remainingMs <= 0) {
+          markPendingFailed(
+            task,
+            operation,
+            CODES.BUDGET_EXHAUSTED,
+            "task active time is exhausted",
+          );
+          return failNow(
+            task,
+            operation.id,
+            startedAtMs,
+            makeError(CODES.BUDGET_EXHAUSTED, "task active time is exhausted"),
+          );
+        }
         const startedEngineAtMs = nowMs();
         let raw;
         try {
@@ -1061,6 +1199,8 @@ export function createFacade(options = {}) {
             browser,
             state: paused.pendingState,
             nowMs,
+            remainingMs: budget.remainingMs,
+            deadlineAtMs: budget.deadlineAtMs,
           });
         } catch (cause) {
           raw = {
@@ -1078,6 +1218,42 @@ export function createFacade(options = {}) {
           resumeState.limitPerEngine,
         );
         resumeState.outcomes[resumeState.pausedIndex] = normalized;
+
+        if (normalized.status === ENGINE_STATUS.CANCELLED) {
+          appendNotAttempted(resumeState);
+          resumeState.pausedIndex = -1;
+          return runSearchLoop(task, operation, startedAtMs, resumeState, previousExpiry);
+        }
+
+        if (remainingOperationMs(task, startedAtMs) <= 0) {
+          if (normalized.status === ENGINE_STATUS.NEEDS_USER_ACTION) {
+            normalized.status = ENGINE_STATUS.BUDGET_EXHAUSTED;
+            normalized.error = makeError(
+              CODES.BUDGET_EXHAUSTED,
+              "task active time is exhausted",
+            );
+            normalized.pending = null;
+            normalized.pendingState = null;
+          }
+          const created = mergeEngineOutcome(
+            resumeState.acc,
+            normalized,
+            resumeState.limitPerEngine,
+            () => ids.sourceId(),
+          );
+          for (const doc of created) {
+            addSource(task, doc);
+          }
+          appendNotAttempted(
+            resumeState,
+            "task active time is exhausted",
+            CODES.BUDGET_EXHAUSTED,
+          );
+          resumeState.timeExhausted = true;
+          resumeState.pausedIndex = -1;
+          return runSearchLoop(task, operation, startedAtMs, resumeState, previousExpiry);
+        }
+
         if (normalized.status === ENGINE_STATUS.NEEDS_USER_ACTION) {
           return pauseSearch(task, operation, startedAtMs, resumeState, previousExpiry);
         }

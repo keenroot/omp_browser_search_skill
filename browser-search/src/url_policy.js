@@ -1,4 +1,5 @@
 import { CODES, makeError } from "./errors.js";
+import { LIMITS } from "./version.js";
 
 // Conservative URL policy for reading/navigation. It rejects credentials,
 // non-HTTP(S) schemes and literal loopback/private/link-local hosts (including
@@ -101,6 +102,9 @@ export function assessUrl(raw) {
   const trimmed = raw.trim();
   if (!trimmed) {
     return reject("empty");
+  }
+  if (Array.from(trimmed).length > LIMITS.urlMaxChars) {
+    return reject(`longer than ${LIMITS.urlMaxChars} characters`);
   }
 
   let parsed;

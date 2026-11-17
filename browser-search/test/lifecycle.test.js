@@ -103,7 +103,10 @@ test("K05 active task time is bounded and checked with a controllable clock", as
   const { facade } = makeFacade({ engines: [engine], engineMode: "duckduckgo", clock });
 
   const first = await facade.search({ query: "q1" });
-  assert.equal(first.status, "ok");
+  assert.equal(first.status, "partial");
+  assert.equal(first.error.code, "budget_exhausted");
+  assert.match(first.error.message, /active time/);
+  assert.equal(first.engines[0].status, "empty");
   const second = await facade.search({ query: "q2", taskId: first.taskId });
   assert.equal(second.status, "failed");
   assert.equal(second.error.code, "budget_exhausted");

@@ -14,7 +14,13 @@ export const LIMITS = Object.freeze({
   snippetMaxChars: 400,
   diagnosticMaxChars: 500,
   errorMessageMaxChars: 500,
+  errorCodeMaxChars: 64,
   extractionMethodMaxChars: 100,
+  // Absolute http(s) URLs longer than this are not usable for navigation.
+  urlMaxChars: 2048,
+  // Derived upper bound of one search envelope: 2 engines × 10 results with
+  // bounded title/snippet/url/diagnostic plus envelope metadata.
+  searchResponseMaxChars: 100000,
 
   searchesPerTask: 3,
   sourceOpenAttemptsPerTask: 6,
