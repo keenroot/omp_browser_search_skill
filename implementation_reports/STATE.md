@@ -1,8 +1,8 @@
 # STATE — OMP browser-search
 
-## Итог контракта 02 (CHANGES_REQUIRED REVIEWER → исправлено, ожидает повторного ревью)
+## Итог контракта 02 (CHANGES_REQUIRED REVIEWER, повторное ревью 2026-11-18)
 
-- `CONTRACT_02_BROWSER_LIFECYCLE.md`: REVIEWER дал **CHANGES_REQUIRED** (`02-review.md`, C02-R1–R3); исправления внесены в рамках 02, отчёт `implementation_reports/02-lifecycle.md` обновлён. ACCEPTED ещё нет; следующий контракт не начат.
+- `CONTRACT_02_BROWSER_LIFECYCLE.md`: повторное ревью коммита `98e27b061227894013d272259614082b06f8390b` — **CHANGES_REQUIRED** (`02-review.md`). C02-R1 и C02-R2 **CLOSED**; C02-R3 исправлен частично: main 403/429/503 с заблокированным iframe ошибочно объявляется redirect, загруженная вкладка закрывается. Следующий шаг — точечный fix C02-R3 и повторное ревью; ACCEPTED ещё нет, контракт 03 не начинать.
 - `cd browser-search && node --test` → **58/58 PASS** (34 прежних + 24 новых: B00–B07, close/cancel/foreign, детекторы, C02-R1–R3 регрессии).
 - `%load <repo>/browser-search/bootstrap.js` → `{"ok":true,"lib":"02.0","schemaVersion":1,"capabilities":["core","browser"],...}`. Без engine/reader `search` → `failed/adapter_unavailable`, `taskId:null`, вкладки не создаются.
 - Реализовано: `src/browser.js` (own tabs, `allowed_domains`, redirect/popup ownership, bounded `tab.run` navigation, DOM snapshot), `src/lifecycle.js` (running/waiting_user/done), `src/detectors.js` (явные DOM-признаки), интеграция в facade (busy-lock, stale_tab, TTL release, cleanup). Подробности и ограничения — в `02-lifecycle.md`.

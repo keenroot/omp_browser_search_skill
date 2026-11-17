@@ -1,4 +1,59 @@
-# REVIEW CONTRACT_02_BROWSER_LIFECYCLE
+# Повторное REVIEW CONTRACT_02_BROWSER_LIFECYCLE
+
+Дата: 2026-11-18.
+Коммит: `98e27b061227894013d272259614082b06f8390b`.
+Вердикт: **CHANGES_REQUIRED**.
+Роль: REVIEWER. Реализация и отчёт IMPLEMENTER не изменялись.
+
+## Закрытие предыдущих замечаний
+
+| Замечание | Итог повторного ревью |
+|---|---|
+| C02-R1 | **CLOSED**. `search` выполняет cleanup/unlock только после приобретения lock; pending slot берётся из действующей операции task. Регрессии подтверждают сохранение вкладки при `operation_pending`, resume без `stale_tab`, сохранение busy и отказ третьему вызову до завершения владельца. |
+| C02-R2 | **CLOSED**. Failed replacement возвращает `close_failed`, `retryable:true`, `stage:replace`; старый record сохраняется, новая вкладка не открывается. Две неуспешные замены, последующий cleanup и чужой target проверены тестами. |
+| C02-R3 | **PARTIALLY FIXED / OPEN**. CSS, iframe при main 200 и старые записи log теперь обработаны правильно; live-свидетельство для main 200 добавлено. Но разграничение iframe/main по-прежнему ошибочно для загруженного main document с HTTP 403/429/503. |
+
+## C02-R3 — P1: iframe на загруженной странице с HTTP-ошибкой всё ещё считается redirect
+
+Место: `browser-search/src/browser.js:499–514`; тестовая модель: `browser-search/testing/fake-browser.js:77–87`; покрытие только main 200: `browser-search/test/browser.test.js:719–742`.
+
+`successfulMain` требует HTTP 2xx. Если основной документ загрузился с 403, 429 или 503 и сохранил разрешённый финальный URL, наличие любого заблокированного iframe-document делает `successfulMain=false`, а iframe назначается `blockedDocument`. `navigate` возвращает `navigation_blocked/stage:redirect` с origin iframe; `openTab` закрывает загруженную основную страницу. HTTP-статус ответа сам по себе не доказывает отказ основной навигации. Этот путь должен оставлять DOM доступным для классификации challenge/access/ошибки, а не объявлять iframe основным redirect.
+
+Независимое воспроизведение REVIEWER без сети: createFakeBrowser, createBrowserAdapter, createTask с обычными LIMITS; slot `search:0`, URL `https://example.com/a`, allowedHosts `['example.com']`. В fake заменён **только goto**: записывает разрешённый URL в record, добавляет main response `{url,resourceType:'document',status,failureText:null}` и при необходимости child request `{url:'https://challenge.example.net/frame',resourceType:'document',failureText:'blocked by allowed_domains'}`. Исключения навигации нет. Остальные open/url/requests/ownership/close и реальная production-функция navigate не заменялись.
+
+| Main status | Заблокирован iframe | Фактический результат | Собственных вкладок после openTab |
+|---|---|---|---:|
+| 200 | Да | `ok:true` | 1 |
+| 403 | Нет | `ok:true` | 1 |
+| 403 | Да | `navigation_blocked`, `stage:redirect`, destination iframe | 0 |
+| 429 | Да | То же | 0 |
+| 503 | Да | То же | 0 |
+
+Заменить goto в воспроизведении необходимо, потому что текущий fake сам повторяет эвристику production-кода: при main не-2xx и blocked iframe он искусственно меняет URL на `chrome-error://chromewebdata/`. Поэтому простая подстановка status=403 в существующий fixture не моделирует загруженный документ и может скрыть проблему даже после исправления production-кода. Fake должен независимо задавать результат основной навигации и блокировки дочерних запросов.
+
+Нарушенное требование: п. 2, 4–5, 7 контракта 02 и B01/B02/B06; предыдущее условие C02-R3 требовало отличать текущую основную навигацию от iframe. Пригодность DOM для ручной паузы не ограничена HTTP 2xx.
+
+Условие исправления:
+
+- Определять отказ основной навигации отдельно от HTTP-статуса загруженной страницы и блокировки iframe. Не расширять allowlist и не разрешать child host автоматически.
+- Добавить сценарии с загруженным разрешённым main 403/429/503, заблокированным iframe и явным challenge DOM: вкладка остаётся доступной для readPage/детектора и ручного pause/resume. Не возвращать ложный `stage:redirect` с адресом iframe.
+- Сохранить существующую блокировку настоящего main redirect до доставки назначения, его диагностику, CSS/iframe-200 и изоляцию request history. Исправить fake, чтобы он не выводил результат основной навигации из проверяемой эвристики.
+- Проверить изменённую классификацию контролируемым OMP fixture, если live-среда доступна; достаточно route с нужным status и iframe. Новое ручное прохождение CAPTCHA, исследование GPU и работа по другим контрактам не нужны.
+
+## Выполненные проверки и ограничения
+
+- HEAD совпадает с указанным коммитом; рабочее дерево перед ревью чистое.
+- `node --test --test-isolation=none browser-search/test/*.test.js`: **58 tests, 58 pass, 0 fail**. Включены все прежние регрессии 01 и новые проверки R1–R3.
+- Пять независимых вариантов main/iframe выше выполнены REVIEWER; каждый собственный ресурс после проверки освобождён. Никаких сетевых запросов или изменений production-кода.
+- `git diff 98e27b0^ 98e27b0 --check`: PASS.
+- Граф обновлён до `98e27b0`, связи navigate с URL-policy и helper-функциями проверены через graph и чтение исходников; diff, отчёт и live-fixture изучены.
+- Live OMP/Chromium и ручной ввод REVIEWER не повторял (**NOT_RUN**). IMPLEMENTER сообщил live main-200 + blocked CSS/iframe и прежний main redirect; эти свидетельства не покрывают найденный non-2xx случай.
+
+Следующий шаг: точечный fix **C02-R3**, обновление `02-lifecycle.md`/STATE, повторное ревью 02. Контракт 03 пока не начинать.
+
+---
+
+# История: первичное REVIEW CONTRACT_02_BROWSER_LIFECYCLE
 
 Дата: 2026-11-18.
 Коммит: `10c73972bf539d329599b98353acecf94fcc79c0`.
