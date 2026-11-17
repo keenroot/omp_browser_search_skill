@@ -10,7 +10,8 @@
 ```js
 // OMP JS Eval, reset:true в свежей сессии:
 %load <install-dir>/browser-search/bootstrap.js
-// -> {"ok":true,"lib":"01.0","schemaVersion":1,"capabilities":["core"],...}
+// -> {"ok":true,"lib":"02.0","schemaVersion":1,
+//     "capabilities":["core","browser"],...}
 
 const api = globalThis.__ompBrowserSearch;
 ```
@@ -195,8 +196,9 @@ await api.read({ taskId: "t_…", sourceId: "s_…", cursor: "c_…" });
 // 4. Пауза на ручное действие
 await api.search({ query: "уточнение", taskId: "t_…" });
 // -> { status: "needs_user_action",
-//      pending: { operationId: "o_…", phase: "search", reason: "captcha",
-//                 instruction: "Выполните проверку в видимом окне",
+//      pending: { operationId: "o_…", phase: "search",
+//                 reason: "explicit_challenge_widget",
+//                 instruction: "Выполните действие в видимом окне",
 //                 expiresAt: "2026-11-18T00:10:00.000Z" }, … }
 
 // 5. Продолжение после явного сообщения пользователя
@@ -208,8 +210,11 @@ await api.close({ taskId: "t_…" });
 //      releasedSources: 1, releasedSnapshots: 0, releasedCursors: 0 } }
 ```
 
-На этапе 01 без адаптеров шаги 1 и 2 возвращают `failed` с
-`error.code = "adapter_unavailable"` и не создают task/вкладку.
+На этапе 02 установлены ядро и browser lifecycle (`capabilities` содержит
+`browser`), но engine/reader-адаптеров ещё нет: шаги 1 и 2 возвращают
+`failed` с `error.code = "adapter_unavailable"` и не создают
+task/вкладку. Lifecycle-проверки используют адаптер напрямую или
+тестовые engine-адаптеры; продуктовая регистрация движков — этапы 03–06.
 
 ## Лимиты (окончательные)
 
@@ -233,6 +238,9 @@ await api.close({ taskId: "t_…" });
 | автоматический повтор временного сбоя | ≤1 на этап; 0 при CAPTCHA |
 | live task на facade / retained closed / записей registry | 1 / 4 / 8 |
 | sources / snapshots / cursors / operations на task | 64 / 8 / 64 / 8 |
+| своих browser-вкладок на task / ожидающих операций | 2 / 1 |
+| browser navigation / page read timeout | 30 / 10 секунд (не больше остатка работы) |
+| интервал ограниченного ожидания страницы | 250 мс |
 
 Единицы: `durationMs` — миллисекунды; лимиты времени — секунды;
 `startedAt`/`finishedAt`/`expiresAt` — ISO UTC. Предел search envelope
@@ -269,13 +277,66 @@ await api.close({ taskId: "t_…" });
 - TTL паузы проверяется при каждой операции и уборке; фоновое закрытие в
   остановленном runtime не обещается.
 
+## Browser lifecycle (этап 02)
+
+- Один task владеет не более чем двумя именованными вкладками; имя —
+  `ompbs-<facade-nonce>-<task-hex>-<slot>-<seq>`. Перед `browser.open`
+  проверяется отсутствие имени в `browser.tabs()`; после open хранится
+  `targetId`. Повторный вызов не захватывает чужую вкладку: имя с чужим
+  `targetId` не используется, а закрытие выполняется только при совпадении
+  имени и `targetId`.
+- Запуск — managed Chromium (`app:"chromium"`), `headed` по умолчанию
+  `true` (решение 01), `persist:true` на время ручного ожидания. `argv` не
+  используется: отключение GPU в managed-режиме недоступно (UNAVAILABLE,
+  `01-visible-gpu.md`); фактический режим — аппаратный GPU. `insecure` и
+  отключение TLS не применяются.
+- До первого внешнего перехода `assessUrl` отклоняет `file:`, `data:`,
+  `javascript:`, credentials и literal private/loopback/link-local адреса.
+  Вкладка открывается с `allowed_domains` проверенного хоста; переход на
+  хост вне списка отклоняется до `goto`. Redirect на другой хост
+  блокируется сетевой политикой до доставки; вкладка получает
+  `navigation_blocked` с origin назначения. Новые page-target закрываются
+  только при `openerId === targetId` своей вкладки; target без
+  доказанного ownership не закрывается.
+- Остаточные пределы (приняты решением 02): `allowed_domains` проверяет
+  имена хостов, а не DNS; DNS rebinding разрешённого hostname, запросы
+  подресурсов на разрешённые хосты и popup без `openerId` не покрываются
+  полной изоляцией. CAPTCHA/согласие не обходятся; нераспознанный экран —
+  диагностическая ошибка, не автоматический клик.
+- Состояние операции: `running → waiting_user → running → done`.
+  `needs_user_action` сохраняет вкладку, `pending` (operationId, phase,
+  reason, instruction, expiresAt) и ограниченное `pendingState`. На task
+  одна ожидающая операция; search/read/resume того же task до
+  resume/close → `operation_pending`, параллельная операция →
+  `operation_in_progress`. Пауза не держит Eval-вызов и не расходует
+  пользовательское время.
+- `resume` проверяет task/operation/срок, наличие своей вкладки по
+  targetId и повторно читает текущую страницу. Никакого submit/reload:
+  если challenge остался — та же пауза; после действия —
+  сохранённый/новый результат с тем же operationId. Потерянная вкладка →
+  `stale_tab`; смена документа → `page_changed`; неизвестный id →
+  `unknown_operation`; истёкший срок → `expired_operation`.
+- Детекторы ручного действия используют явные DOM-признаки
+  (challenge/consent iframe, `g-recaptcha`/`h-captcha`/turnstile поля,
+  форма логина с паролем). Слово «captcha» в тексте статьи не является
+  признаком. Нераспознанный заблокированный экран → `unrecognized_page`,
+  без клика; автоматическое «Отклонить всё» не входит в этап 02.
+- Закрытие (`close`, TTL, финал операции) освобождает только свои
+  вкладки; ошибка закрытия сохраняется как безопасная диагностика
+  (`lastCleanupError`) и не заменяет исходную ошибку операции. `close`
+  идемпотентен; при неудачном закрытии повторная попытка разрешена.
+  TTL проверяется при операциях и уборке, а не фоновым таймером:
+  остановленный runtime не гарантирует закрытие вкладок.
+
 ## Машинные коды ошибок
 
 `invalid_config`, `invalid_input`, `task_active`, `unknown_task`,
 `task_closed`, `unknown_source`, `invalid_source`, `stale_source`,
 `unknown_operation`, `expired_operation`, `operation_pending`,
-`budget_exhausted`, `adapter_unavailable`, `engines_failed`,
-`empty_content`, `cancelled`, `runtime_error`.
+`operation_in_progress`, `budget_exhausted`, `stale_tab`,
+`tab_capacity`, `navigation_blocked`, `unrecognized_page`,
+`page_changed`, `close_failed`, `adapter_unavailable`,
+`engines_failed`, `empty_content`, `cancelled`, `runtime_error`.
 
 Для неуспешного `read` после разрешения источника `error.code` равен
 `contentStatus` (`blocked`, `timeout`, `navigation_error`,
@@ -310,8 +371,11 @@ reader-адаптером. Возвращаемый `url` нормализует
 
 ## Граница адаптеров (для 02–06)
 
-Ядро передаёт адаптерам `{taskId, task, browser, nowMs, remainingMs,
-deadlineAtMs}`; `browser` принадлежит контракту 02, а `remainingMs` /
+Ядро передаёт адаптерам `{taskId, task, browser, browserAdapter, nowMs,
+remainingMs, deadlineAtMs}`; `browserAdapter` — общий lifecycle-адаптер
+контракта 02 (`openTab`, `readPage`, `waitForPage`, `navigate`,
+`verifyRecord`, `closeSlot`, `releaseTabs`, `closeOwnedPopups`), а
+`remainingMs` /
 `deadlineAtMs` — остаток активного времени операции для ограничения
 собственного browser-timeout. Engine adapter: `{engine, search(ctx), resume(ctx)}`,
 ctx дополняется `{query, limit}`; результат — engine status, органические

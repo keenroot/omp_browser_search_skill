@@ -24,6 +24,8 @@ import {
   publicResult,
 } from "./normalize.js";
 import { remainingWorkMs } from "./budget.js";
+import { createBrowserAdapter } from "./browser.js";
+import { transitionOperation } from "./lifecycle.js";
 import { createRegistry } from "./registry.js";
 import {
   addSource,
@@ -56,10 +58,26 @@ export function createFacade(options = {}) {
     : [];
   const reader = options.reader ?? null;
   const browser = options.browser ?? null;
+  const browserAdapter =
+    options.browserAdapter ??
+    (browser
+      ? createBrowserAdapter({
+          browser,
+          limits,
+          nowMs,
+          randomHex: options.randomHex ?? cryptoRandomHex,
+          headedDefault: options.headedDefault !== false,
+        })
+      : null);
   const registry = createRegistry({
     limits,
     nowMs,
     makeTaskId: ids.taskId,
+    onRelease: async (task, reason) => {
+      if (browserAdapter) {
+        await browserAdapter.releaseTabs(task, { reason });
+      }
+    },
   });
 
   function engineNamesForMode(mode) {
@@ -103,6 +121,47 @@ export function createFacade(options = {}) {
     return finishedAtMs;
   }
 
+  function beginOperation(task) {
+    if (!task) {
+      return true;
+    }
+    if (task.busy) {
+      return false;
+    }
+    task.busy = true;
+    return true;
+  }
+
+  function endOperation(task) {
+    if (task) {
+      task.busy = false;
+    }
+  }
+
+  // Close tabs that no longer serve a pending manual action. Cleanup failures
+  // are recorded on the task and never replace the operation's own result.
+  async function releaseExceptPending(task, operation) {
+    if (!browserAdapter || !task || !task.browser) {
+      return null;
+    }
+    const keep =
+      task.pending && operation && operation.pendingSlot ? operation.pendingSlot : null;
+    try {
+      return await browserAdapter.releaseTabs(task, { except: keep, reason: "operation_end" });
+    } catch (cause) {
+      return null;
+    }
+  }
+
+  async function failBusy(task, startedAtMs) {
+    return failNow(
+      task,
+      null,
+      startedAtMs,
+      makeError(CODES.OPERATION_IN_PROGRESS, "another operation is running for this task"),
+    );
+  }
+
   function failNow(task, operationId, startedAtMs, error, payload = null) {
     const finishedAtMs = noteActivity(task, startedAtMs);
     return buildEnvelope({
@@ -117,15 +176,25 @@ export function createFacade(options = {}) {
   }
 
   function finalize(task, operation, startedAtMs, status, context = {}) {
-    const error = context.error ?? null;
-    const payload = context.payload ?? null;
+    let error = context.error ?? null;
+    let payload = context.payload ?? null;
     const pending = context.pending ?? null;
     const finishedAtMs = noteActivity(task, startedAtMs);
-    operation.state = pending ? "pending" : "done";
-    if (pending) {
+    let effectiveStatus = status;
+    let effectivePending = pending;
+    if (task && task.status === "closed" && status !== RESULT_STATUS.CANCELLED) {
+      effectiveStatus = RESULT_STATUS.CANCELLED;
+      effectivePending = null;
+      error = makeError(CODES.CANCELLED, "task was closed");
+      payload = null;
+    }
+    if (effectivePending) {
+      transitionOperation(operation, "waiting_user");
       operation.result = null;
     } else {
-      operation.result = { status, error, payload };
+      transitionOperation(operation, "done");
+      operation.pendingSlot = null;
+      operation.result = { status: effectiveStatus, error, payload };
       operation.resumeState = null;
     }
     return buildEnvelope({
@@ -133,9 +202,9 @@ export function createFacade(options = {}) {
       operationId: operation.id,
       startedAtMs,
       finishedAtMs,
-      status,
+      status: effectiveStatus,
       error,
-      pending,
+      pending: effectivePending,
       payload,
     });
   }
@@ -230,6 +299,7 @@ export function createFacade(options = {}) {
         taskId: task.id,
         task,
         browser,
+        browserAdapter,
         query,
         limit: limitPerEngine,
         nowMs,
@@ -337,7 +407,11 @@ export function createFacade(options = {}) {
       expiresAtMs: expiry,
     };
     task.status = "pending";
-    operation.state = "pending";
+    transitionOperation(operation, "waiting_user");
+    operation.pendingSlot =
+      paused && paused.pendingState && typeof paused.pendingState.slot === "string"
+        ? paused.pendingState.slot
+        : null;
     operation.resumeState = resumeState;
 
     const displayOutcomes = resumeState.engineNames.map(
@@ -459,101 +533,111 @@ export function createFacade(options = {}) {
       return failNow(null, null, startedAtMs, validation.error);
     }
     const { query, taskId, limitPerEngine } = validation.value;
-    registry.sweep();
+    await registry.sweep();
 
     let task;
-    if (taskId === undefined) {
-      if (registry.liveTask()) {
-        return failNow(
-          null,
-          null,
-          startedAtMs,
-          makeError(CODES.TASK_ACTIVE, "another task is active; close it first"),
-        );
+    let operation = null;
+    try {
+      if (taskId === undefined) {
+        if (registry.liveTask()) {
+          return failNow(
+            null,
+            null,
+            startedAtMs,
+            makeError(CODES.TASK_ACTIVE, "another task is active; close it first"),
+          );
+        }
+        const loaded = loadConfig(configSource);
+        if (!loaded.ok) {
+          return failNow(null, null, startedAtMs, loaded.error);
+        }
+        const plannedEngines = engineNamesForMode(loaded.config.engineMode);
+        if (!hasAnyAdapter(plannedEngines)) {
+          return failNow(
+            null,
+            null,
+            startedAtMs,
+            makeError(CODES.ADAPTER_UNAVAILABLE, "no engine adapters are installed"),
+          );
+        }
+        const created = await registry.create(loaded.config);
+        if (!created.ok) {
+          return failNow(null, null, startedAtMs, created.error);
+        }
+        task = created.task;
+      } else {
+        task = registry.get(taskId);
+        if (!task) {
+          return failNow(null, null, startedAtMs, makeError(CODES.UNKNOWN_TASK, `unknown task ${taskId}`));
+        }
+        if (task.status === "closed") {
+          return failNow(task, null, startedAtMs, makeError(CODES.TASK_CLOSED, "task is closed"));
+        }
+        if (task.pending) {
+          return failNow(
+            task,
+            null,
+            startedAtMs,
+            makeError(CODES.OPERATION_PENDING, "a manual action is pending for this task"),
+          );
+        }
+        if (!hasAnyAdapter(engineNamesForMode(task.config.engineMode))) {
+          return failNow(
+            task,
+            null,
+            startedAtMs,
+            makeError(CODES.ADAPTER_UNAVAILABLE, "no engine adapters are installed"),
+          );
+        }
       }
-      const loaded = loadConfig(configSource);
-      if (!loaded.ok) {
-        return failNow(null, null, startedAtMs, loaded.error);
+
+      if (!beginOperation(task)) {
+        return failBusy(task, startedAtMs);
       }
-      const plannedEngines = engineNamesForMode(loaded.config.engineMode);
-      if (!hasAnyAdapter(plannedEngines)) {
-        return failNow(
-          null,
-          null,
-          startedAtMs,
-          makeError(CODES.ADAPTER_UNAVAILABLE, "no engine adapters are installed"),
-        );
-      }
-      const created = registry.create(loaded.config);
-      if (!created.ok) {
-        return failNow(null, null, startedAtMs, created.error);
-      }
-      task = created.task;
-    } else {
-      task = registry.get(taskId);
-      if (!task) {
-        return failNow(null, null, startedAtMs, makeError(CODES.UNKNOWN_TASK, `unknown task ${taskId}`));
-      }
-      if (task.status === "closed") {
-        return failNow(task, null, startedAtMs, makeError(CODES.TASK_CLOSED, "task is closed"));
-      }
-      if (task.pending) {
+
+      if (remainingWorkMs(task.activeMs, limits) <= 0) {
         return failNow(
           task,
           null,
           startedAtMs,
-          makeError(CODES.OPERATION_PENDING, "a manual action is pending for this task"),
+          makeError(CODES.BUDGET_EXHAUSTED, "task active time is exhausted"),
         );
       }
-      if (!hasAnyAdapter(engineNamesForMode(task.config.engineMode))) {
+      if (!task.budget.canSearch()) {
         return failNow(
           task,
           null,
           startedAtMs,
-          makeError(CODES.ADAPTER_UNAVAILABLE, "no engine adapters are installed"),
+          makeError(CODES.BUDGET_EXHAUSTED, "search budget is exhausted"),
         );
       }
-    }
+      task.budget.consumeSearch();
 
-    if (remainingWorkMs(task.activeMs, limits) <= 0) {
-      return failNow(
-        task,
-        null,
-        startedAtMs,
-        makeError(CODES.BUDGET_EXHAUSTED, "task active time is exhausted"),
-      );
-    }
-    if (!task.budget.canSearch()) {
-      return failNow(
-        task,
-        null,
-        startedAtMs,
-        makeError(CODES.BUDGET_EXHAUSTED, "search budget is exhausted"),
-      );
-    }
-    task.budget.consumeSearch();
+      operation = {
+        id: ids.operationId(),
+        phase: "search",
+        state: "running",
+        result: null,
+        resumeState: null,
+        pendingSlot: null,
+      };
+      recordOperation(task, operation);
 
-    const operationId = ids.operationId();
-    const operation = {
-      id: operationId,
-      phase: "search",
-      state: "running",
-      result: null,
-      resumeState: null,
-    };
-    recordOperation(task, operation);
-
-    const resumeState = {
-      query,
-      limitPerEngine,
-      engineNames: engineNamesForMode(task.config.engineMode),
-      nextIndex: 0,
-      outcomes: [],
-      acc: createMergeAccumulator(),
-      pausedIndex: -1,
-      timeExhausted: false,
-    };
-    return runSearchLoop(task, operation, startedAtMs, resumeState, null);
+      const resumeState = {
+        query,
+        limitPerEngine,
+        engineNames: engineNamesForMode(task.config.engineMode),
+        nextIndex: 0,
+        outcomes: [],
+        acc: createMergeAccumulator(),
+        pausedIndex: -1,
+        timeExhausted: false,
+      };
+      return await runSearchLoop(task, operation, startedAtMs, resumeState, null);
+    } finally {
+      await releaseExceptPending(task, operation);
+      endOperation(task);
+    }
   }
 
   function readPayload(source, fields) {
@@ -721,7 +805,11 @@ export function createFacade(options = {}) {
         expiresAtMs: expiry,
       };
       task.status = "pending";
-      operation.state = "pending";
+      transitionOperation(operation, "waiting_user");
+      operation.pendingSlot =
+        outcome.pendingState && typeof outcome.pendingState.slot === "string"
+          ? outcome.pendingState.slot
+          : null;
       operation.resumeState = resumeState;
 
       const payload = readPayload(source, {
@@ -845,7 +933,7 @@ export function createFacade(options = {}) {
       return failNow(null, null, startedAtMs, validation.error);
     }
     const { taskId, sourceId, cursor } = validation.value;
-    registry.sweep();
+    await registry.sweep();
 
     const task = registry.get(taskId);
     if (!task) {
@@ -872,14 +960,20 @@ export function createFacade(options = {}) {
       );
     }
 
+    if (!beginOperation(task)) {
+      return failBusy(task, startedAtMs);
+    }
+
     const operation = {
       id: ids.operationId(),
       phase: "read",
       state: "running",
       result: null,
       resumeState: null,
+      pendingSlot: null,
     };
-    recordOperation(task, operation);
+    try {
+      recordOperation(task, operation);
 
     if (cursor !== undefined) {
       const resolved = resolveCursor(task, cursor, sourceId);
@@ -966,6 +1060,7 @@ export function createFacade(options = {}) {
         taskId: task.id,
         task,
         browser,
+        browserAdapter,
         source,
         requestedUrl: source.url,
         diagnosticHref: source.diagnosticHref ?? null,
@@ -994,12 +1089,17 @@ export function createFacade(options = {}) {
       previousExpiry: null,
       adapterError,
     });
+    } finally {
+      await releaseExceptPending(task, operation);
+      endOperation(task);
+    }
   }
 
   function markPendingFailed(task, operation, code, message) {
     task.pending = null;
     task.status = "active";
-    operation.state = "done";
+    transitionOperation(operation, "done");
+    operation.pendingSlot = null;
     operation.resumeState = null;
     operation.result = {
       status: RESULT_STATUS.FAILED,
@@ -1111,6 +1211,7 @@ export function createFacade(options = {}) {
         taskId: task.id,
         task,
         browser,
+        browserAdapter,
         source,
         state: resumeState.pendingState,
         requestedUrl: resumeState.requestedUrl,
@@ -1197,6 +1298,7 @@ export function createFacade(options = {}) {
             taskId: task.id,
             task,
             browser,
+            browserAdapter,
             state: paused.pendingState,
             nowMs,
             remainingMs: budget.remainingMs,
@@ -1280,7 +1382,7 @@ export function createFacade(options = {}) {
       return failNow(null, null, startedAtMs, validation.error);
     }
     const { taskId, operationId } = validation.value;
-    registry.sweep();
+    await registry.sweep();
 
     const task = registry.get(taskId);
     if (!task) {
@@ -1302,7 +1404,7 @@ export function createFacade(options = {}) {
       return replay(task, operation, startedAtMs);
     }
     if (
-      operation.state !== "pending" ||
+      operation.state !== "waiting_user" ||
       !task.pending ||
       task.pending.operationId !== operationId
     ) {
@@ -1313,30 +1415,57 @@ export function createFacade(options = {}) {
         makeError(CODES.OPERATION_PENDING, "operation is not waiting for manual action"),
       );
     }
-    if (nowMs() >= task.pending.expiresAtMs) {
-      markPendingFailed(task, operation, CODES.EXPIRED_OPERATION, "manual action expired");
-      return failNow(
-        task,
-        operationId,
-        startedAtMs,
-        makeError(CODES.EXPIRED_OPERATION, "manual action expired"),
-      );
+    if (!beginOperation(task)) {
+      return failBusy(task, startedAtMs);
     }
+    try {
+      if (nowMs() >= task.pending.expiresAtMs) {
+        markPendingFailed(task, operation, CODES.EXPIRED_OPERATION, "manual action expired");
+        return failNow(
+          task,
+          operationId,
+          startedAtMs,
+          makeError(CODES.EXPIRED_OPERATION, "manual action expired"),
+        );
+      }
 
-    if (remainingWorkMs(task.activeMs, limits) <= 0) {
-      markPendingFailed(task, operation, CODES.BUDGET_EXHAUSTED, "task active time is exhausted");
-      return failNow(
-        task,
-        operationId,
-        startedAtMs,
-        makeError(CODES.BUDGET_EXHAUSTED, "task active time is exhausted"),
-      );
-    }
+      if (remainingWorkMs(task.activeMs, limits) <= 0) {
+        markPendingFailed(task, operation, CODES.BUDGET_EXHAUSTED, "task active time is exhausted");
+        return failNow(
+          task,
+          operationId,
+          startedAtMs,
+          makeError(CODES.BUDGET_EXHAUSTED, "task active time is exhausted"),
+        );
+      }
 
-    if (operation.phase === "read") {
-      return resumeRead(task, operation, startedAtMs);
+      if (operation.pendingSlot && browserAdapter) {
+        const record = task.browser.tabs.get(operation.pendingSlot);
+        const check = await browserAdapter.verifyRecord(task, record);
+        if (!check.ok) {
+          markPendingFailed(
+            task,
+            operation,
+            CODES.STALE_TAB,
+            "the paused browser tab is no longer available",
+          );
+          return failNow(
+            task,
+            operationId,
+            startedAtMs,
+            makeError(CODES.STALE_TAB, "the paused browser tab is no longer available"),
+          );
+        }
+      }
+
+      if (operation.phase === "read") {
+        return await resumeRead(task, operation, startedAtMs);
+      }
+      return await resumeSearch(task, operation, startedAtMs);
+    } finally {
+      await releaseExceptPending(task, operation);
+      endOperation(task);
     }
-    return resumeSearch(task, operation, startedAtMs);
   }
 
   async function close(input) {
@@ -1346,15 +1475,32 @@ export function createFacade(options = {}) {
       return failNow(null, null, startedAtMs, validation.error);
     }
     const { taskId } = validation.value;
-    registry.sweep();
+    await registry.sweep();
 
     const task = registry.get(taskId);
     if (!task) {
       return failNow(null, null, startedAtMs, makeError(CODES.UNKNOWN_TASK, `unknown task ${taskId}`));
     }
     const operationId = ids.operationId();
+    const release = browserAdapter
+      ? await browserAdapter.releaseTabs(task, { reason: "task_close" })
+      : { closed: 0, stale: 0, failed: 0 };
     const cleanup = registry.close(task);
     const finishedAtMs = noteActivity(task, startedAtMs);
+    if (release.failed > 0) {
+      return buildEnvelope({
+        task,
+        operationId,
+        startedAtMs,
+        finishedAtMs,
+        status: RESULT_STATUS.FAILED,
+        error: makeError(
+          CODES.CLOSE_FAILED,
+          "task closed with browser tab cleanup failures",
+        ),
+        payload: { cleanup },
+      });
+    }
     return buildEnvelope({
       task,
       operationId,
@@ -1368,8 +1514,11 @@ export function createFacade(options = {}) {
   return {
     libVersion: LIB_VERSION,
     schemaVersion: SCHEMA_VERSION,
-    capabilities: Object.freeze(["core"]),
+    capabilities: Object.freeze(
+      browserAdapter && browserAdapter.available ? ["core", "browser"] : ["core"],
+    ),
     limits,
+    browserAdapter,
     search,
     read,
     resume,

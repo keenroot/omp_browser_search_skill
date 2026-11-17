@@ -1,5 +1,5 @@
 export const SCHEMA_VERSION = 1;
-export const LIB_VERSION = "01.0";
+export const LIB_VERSION = "02.0";
 
 // Final limits fixed by CONTRACT_01 (INTERFACES table, no measured data in 00
 // justified a change). Character limits count Unicode code points.
@@ -37,6 +37,10 @@ export const LIMITS = Object.freeze({
   autoRetriesPerStage: 1,
 
   maxLiveTasks: 1,
+  maxBrowserTabsPerTask: 2,
+  browserNavigationTimeoutMs: 30000,
+  browserPageReadTimeoutMs: 10000,
+  browserWaitIntervalMs: 250,
   maxRetainedClosedTasks: 4,
   maxRegistryEntries: 8,
   maxSourcesPerTask: 64,

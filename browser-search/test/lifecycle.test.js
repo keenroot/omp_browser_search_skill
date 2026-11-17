@@ -472,7 +472,7 @@ test("K07 registry entries are bounded and pending tasks are never evicted", asy
     makeTaskId: hexSequence(),
   });
   for (let index = 0; index < 20; index += 1) {
-    const created = registry.create({ engineMode: "both" });
+    const created = await registry.create({ engineMode: "both" });
     assert.equal(created.ok, true);
     registry.close(created.task);
     clock.advance(10);

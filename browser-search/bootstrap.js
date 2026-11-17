@@ -12,7 +12,7 @@ const facade = createFacade({
   configSource: createSkillConfigSource(),
   engines: [],
   reader: null,
-  browser: null,
+  browser: globalThis.browser ?? null,
   clock: { now: () => Date.now() },
 });
 
@@ -24,6 +24,6 @@ print(
     lib: LIB_VERSION,
     schemaVersion: SCHEMA_VERSION,
     capabilities: facade.capabilities,
-    note: "core only; engine and reader adapters are not installed",
+    note: "core and browser lifecycle; engine and reader adapters are not installed",
   }),
 );

@@ -1,4 +1,5 @@
 import { createBudget } from "./budget.js";
+import { createBrowserState } from "./lifecycle.js";
 
 export function createTask({ id, config, limits, createdAtMs }) {
   return {
@@ -10,7 +11,9 @@ export function createTask({ id, config, limits, createdAtMs }) {
     lastActivityMs: createdAtMs,
     activeMs: 0,
     status: "active",
+    busy: false,
     pending: null,
+    browser: createBrowserState(),
     budget: createBudget(limits),
     sources: new Map(),
     snapshots: new Map(),

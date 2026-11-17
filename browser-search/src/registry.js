@@ -3,8 +3,19 @@ import { closeTaskState, createTask } from "./state.js";
 
 // Bounded in-memory registry. At most one live task; recently closed tasks are
 // retained for idempotent close but never used to evict a pending task.
-export function createRegistry({ limits, nowMs, makeTaskId }) {
+export function createRegistry({ limits, nowMs, makeTaskId, onRelease = null }) {
   const tasks = new Map();
+
+  async function release(task, reason) {
+    if (typeof onRelease !== "function") {
+      return;
+    }
+    try {
+      await onRelease(task, reason);
+    } catch {
+      // Expiry cleanup is best effort; the original task state stays intact.
+    }
+  }
 
   function pruneClosed() {
     const closed = [...tasks.values()]
@@ -16,7 +27,7 @@ export function createRegistry({ limits, nowMs, makeTaskId }) {
     }
   }
 
-  function sweep(now = nowMs()) {
+  async function sweep(now = nowMs()) {
     for (const task of tasks.values()) {
       if (task.pending && now >= task.pending.expiresAtMs) {
         const operation = task.operations.get(task.pending.operationId);
@@ -33,6 +44,7 @@ export function createRegistry({ limits, nowMs, makeTaskId }) {
         if (task.status === "pending") {
           task.status = "active";
         }
+        await release(task, "expired");
       }
     }
     pruneClosed();
@@ -63,8 +75,8 @@ export function createRegistry({ limits, nowMs, makeTaskId }) {
     }
   }
 
-  function create(config) {
-    sweep();
+  async function create(config) {
+    await sweep();
     if (liveTask()) {
       return {
         ok: false,
