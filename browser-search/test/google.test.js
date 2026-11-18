@@ -5,6 +5,7 @@ import {
   googleSearchUrl,
   classifyGoogleDocument,
   findRejectAllLabel,
+  isExpectedConsentPage,
 } from "../src/google.js";
 import { resolveGoogleHref } from "../src/google-url.js";
 import { createDuckDuckGoAdapter } from "../src/duckduckgo.js";
@@ -34,7 +35,7 @@ function setup(page = {}, overrides = {}) {
       const generic = tab.evaluate;
       tab.evaluate = async (fn, ...args) => {
         if (fn.name === "clickConsentReject") {
-          return overrides.click ? overrides.click(args[0]) : { found: 0, clicked: false };
+          return overrides.click ? overrides.click() : { found: 0, clicked: false, reason: "not_found" };
         }
         if (fn.name !== "extractGoogleDocument") {
           return generic(fn, ...args);
@@ -99,12 +100,28 @@ test("G02 decoder classifies known/unknown wrappers, encoded, malformed, forbidd
     `https://example.org/${"x".repeat(2100)}`,
     "",
     42,
+    // C04-R4: internal Google hosts beyond the two confirmed wrapper hosts —
+    // subdomains and the trailing-dot FQDN form — are never published as
+    // direct article URLs, and decoding happens only on the confirmed hosts.
+    "https://consent.google.com/goto?url=fixture",
+    "https://www.google.com./goto?url=fixture",
+    "https://accounts.google.com/o/oauth2",
+    "https://consent.google.com/url?q=https%3A%2F%2Fexample.org%2Fx",
+    "https://www.google.com/url?q=https%3A%2F%2Fwww.google.com.%2F",
+    "http://www.google.com/url?q=https%3A%2F%2Fexample.org%2Fx",
+    "https://user:pass@consent.google.com/x",
   ]) {
     const result = resolveGoogleHref(href);
     assert.equal(result.url, null, String(href));
     assert.equal(result.urlStatus, "unresolved", String(href));
     assert.ok(Array.from(result.diagnosticHref).length <= 500, String(href));
   }
+  // A lookalike external host is not an internal Google host.
+  assert.deepEqual(resolveGoogleHref("https://google.com.evil.org/"),
+    { url: "https://google.com.evil.org/", urlStatus: "direct" });
+  // The trailing-dot form of a confirmed host still resolves the wrapper.
+  assert.deepEqual(resolveGoogleHref("https://www.google.com./url?q=https%3A%2F%2Fexample.net%2Fdot"),
+    { url: "https://example.net/dot", urlStatus: "decoded" });
   assert.deepEqual(resolveGoogleHref("https://example.org/one?q=1#part"),
     { url: "https://example.org/one?q=1#part", urlStatus: "direct" });
   assert.deepEqual(resolveGoogleHref("//example.org/x"),
@@ -127,9 +144,17 @@ test("G03 unresolved href never becomes the article URL and direct is not declar
 });
 
 test("G04 empty, challenge, changed DOM and consent classify to different outcomes", () => {
-  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, malformedCards: 0 }, 5).status, "empty");
+  // Empty requires the positive documented marker; a bare empty container or
+  // unrecognized rows are markup_changed, never a guess (C04-R2).
+  assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true }, 5).status, "empty");
+  assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true, hasRso: true, rowsTotal: 0 }, 5).status, "empty");
+  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, rowsTotal: 0 }, 5).status, "markup_changed");
   assert.equal(classifyGoogleDocument({ cards: [], hasRso: false }, 5).status, "markup_changed");
-  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, malformedCards: 1 }, 5).status, "markup_changed");
+  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, rowsTotal: 2 }, 5).status, "markup_changed");
+  const changedRows = classifyGoogleDocument({ cards: [], hasRso: true, rowsTotal: 1 }, 5);
+  assert.match(changedRows.error?.message ?? "", /rows exist but none matched/);
+  // Recognized cards win over the marker text (a result quoting the phrase).
+  assert.equal(classifyGoogleDocument({ cards, hasEmptyMarker: true }, 2).status, "ok");
   assert.equal(classifyGoogleDocument({ cards, hasRso: true }, 2).status, "ok");
   assert.equal(classifyGoogleDocument({ cards, hasRso: true }, 2).extractedCount, 3);
   const sorry = classifyGoogleDocument({ cards: [], hasRso: true, onSorryPath: true }, 5);
@@ -148,6 +173,11 @@ test("G04 empty, challenge, changed DOM and consent classify to different outcom
     "explicit_challenge_widget");
   // The consent page itself is never classified as a SERP.
   assert.equal(classifyGoogleDocument({ cards: [], hasConsentWidget: true }, 5).results.length, 0);
+  // A rendered SERP on the consent host is the continuation, not a consent
+  // screen (inline-resolution layout / fixture model).
+  assert.equal(classifyGoogleDocument({ cards, consentOrigin: true }, 3).status, "ok");
+  assert.equal(classifyGoogleDocument({ cards: [], consentOrigin: true }, 3).pending.reason,
+    "explicit_consent_widget");
 });
 
 test("G04 a stage budget shorter than the wait window ends in timeout with cleanup, DDG-compatible", async () => {
@@ -169,7 +199,8 @@ test("G04 a stage budget shorter than the wait window ends in timeout with clean
     assert.equal(task.browser.tabs.size, 0, "owned tab was not cleaned up");
   }
   // The empty/changed-DOM distinction itself is positive, not time-based.
-  assert.equal(classifyGoogleDocument({ hasRso: true, cards: [], malformedCards: 0 }, 5).status, "empty");
+  assert.equal(classifyGoogleDocument({ hasEmptyMarker: true, cards: [] }, 5).status, "empty");
+  assert.equal(classifyGoogleDocument({ hasRso: true, cards: [], rowsTotal: 0 }, 5).status, "markup_changed");
   assert.equal(classifyGoogleDocument({ hasRso: false, cards: [] }, 5).status, "markup_changed");
 });
 
@@ -181,10 +212,11 @@ test("G01 consent: unambiguous reject-all clicked once, then SERP; accept-only p
     : { hasRso: true, cards });
   const { browser, facade } = setup({}, {
     evaluate: () => consentPage(),
-    click: (label) => {
+    click: () => {
       clickCount += 1;
-      if (label === "Reject all") consentVisible = false;
-      return { found: label === "Reject all" ? 1 : 0, clicked: label === "Reject all" };
+      const dismissed = consentVisible;
+      consentVisible = false;
+      return { found: dismissed ? 1 : 0, clicked: dismissed, reason: dismissed ? "ok" : "not_found" };
     },
   });
   const first = await facade.search({ query: "fixture", limitPerEngine: 3 });
@@ -219,6 +251,10 @@ test("G01 reject-all recognition is exact and unique; anything ambiguous is not 
   assert.equal(findRejectAllLabel(["Alle ablehnen", "Alle akzeptieren", "Weitere Optionen"]), "Alle ablehnen");
   assert.equal(findRejectAllLabel([" Accept all "]), null);
   assert.equal(findRejectAllLabel(["Reject all", "Reject all"]), null, "two matches are ambiguous");
+  // C04-R1: two DIFFERENT recognized labels are also ambiguous — exactly one
+  // recognized target across the whole set is required.
+  assert.equal(findRejectAllLabel(["Alle ablehnen", "Reject all"]), null,
+    "two different recognized labels are ambiguous");
   assert.equal(findRejectAllLabel(["Reject all now"]), null, "partial text is not exact");
   assert.equal(findRejectAllLabel([]), null);
   assert.equal(findRejectAllLabel(undefined), null);
@@ -291,4 +327,119 @@ test("G05 both mode keeps the fixed DDG->Google order, merges provenance and sha
   assert.equal(calls.goto, 2, "one navigation per engine");
   assert.equal((await browser.tabs()).length, 0);
   await facade.close({ taskId: result.taskId });
+});
+
+test("C04-R1 a consent persisting after the click pauses and resume never re-clicks", async () => {
+  let clickCount = 0;
+  const { browser, facade } = setup({}, {
+    // The click reports success, but the consent DOM stays — the adapter
+    // must pause, and resume must only re-read state.
+    evaluate: () => ({ hasConsentWidget: true, buttonTexts: ["Reject all", "Accept all"], hasRso: true, cards: [] }),
+    click: () => {
+      clickCount += 1;
+      return { found: 1, clicked: true, reason: "ok" };
+    },
+  });
+  const first = await facade.search({ query: "fixture", limitPerEngine: 3 });
+  assert.equal(first.status, "needs_user_action");
+  assert.equal(first.pending.reason, "explicit_consent_widget");
+  assert.equal(clickCount, 1, "one auto-click for the operation");
+  assert.equal((await browser.tabs()).length, 1);
+  const again = await facade.resume({ taskId: first.taskId, operationId: first.operationId });
+  assert.equal(again.status, "needs_user_action");
+  assert.equal(again.pending.reason, "explicit_consent_widget");
+  assert.equal(clickCount, 1, "resume after a performed auto-click must not re-click");
+  assert.equal((await browser.tabs()).length, 1, "re-pause keeps the tab for the user");
+  await facade.close({ taskId: first.taskId });
+  assert.equal((await browser.tabs()).length, 0);
+});
+
+test("C04-R1 two different reject-all labels are ambiguous and are not clicked", async () => {
+  let clickCount = 0;
+  const { browser, facade } = setup({}, {
+    evaluate: () => ({
+      hasConsentWidget: true, buttonTexts: ["Alle ablehnen", "Reject all", "Accept all"],
+      hasRso: true, cards: [],
+    }),
+    click: () => {
+      clickCount += 1;
+      return { found: 1, clicked: true, reason: "ok" };
+    },
+  });
+  const paused = await facade.search({ query: "fixture" });
+  assert.equal(paused.status, "needs_user_action");
+  assert.equal(paused.pending.reason, "explicit_consent_widget");
+  assert.equal(clickCount, 0, "ambiguous labels: no automatic click");
+  assert.equal((await browser.tabs()).length, 1);
+  await facade.close({ taskId: paused.taskId });
+  assert.equal((await browser.tabs()).length, 0);
+});
+
+test("C04-R1 a consent snapshot on an unexpected page is not clicked", async () => {
+  let clickCount = 0;
+  const { browser, facade } = setup({}, {
+    // A consent widget and a recognized label on a non-consent page (the
+    // operation's search URL and the consent host are the only expected
+    // pages). The page binding is checked before any dispatch.
+    evaluate: () => ({
+      href: "https://www.google.com/preferences",
+      hasConsentWidget: true, buttonTexts: ["Reject all"], hasRso: true, cards: [],
+    }),
+    click: () => {
+      clickCount += 1;
+      return { found: 1, clicked: true, reason: "ok" };
+    },
+  });
+  const paused = await facade.search({ query: "fixture" });
+  assert.equal(paused.status, "needs_user_action");
+  assert.equal(paused.pending.reason, "explicit_consent_widget");
+  assert.equal(clickCount, 0, "page binding is verified before the auto-click");
+  await facade.close({ taskId: paused.taskId });
+  assert.equal((await browser.tabs()).length, 0);
+});
+
+test("C04-R1 consent on the consent host is clicked once and ends on the SERP", async () => {
+  let consentVisible = true;
+  let clickCount = 0;
+  const { browser, facade } = setup({}, {
+    evaluate: () => consentVisible
+      ? {
+          href: "https://consent.google.com/consent/fixture",
+          consentOrigin: true, buttonTexts: ["Reject all", "Accept all"],
+          hasRso: false, cards: [],
+        }
+      : { href: "https://www.google.com/search?q=fixture", hasRso: true, cards },
+    click: () => {
+      clickCount += 1;
+      consentVisible = false;
+      return { found: 1, clicked: true, reason: "ok" };
+    },
+  });
+  const result = await facade.search({ query: "fixture", limitPerEngine: 3 });
+  assert.equal(result.status, "ok");
+  assert.equal(clickCount, 1, "one auto-click on the consent host");
+  assert.equal(result.results.length, 3);
+  assert.equal(browser.calls.goto, 1, "no extra navigation");
+  await facade.close({ taskId: result.taskId });
+  assert.equal((await browser.tabs()).length, 0);
+});
+
+test("C04-R1 expected-consent-page binding rules", () => {
+  const query = "fixture query";
+  assert.equal(isExpectedConsentPage("https://consent.google.com/consent/x", query), true,
+    "consent host, any path");
+  assert.equal(isExpectedConsentPage("https://www.google.com/search?q=" + encodeURIComponent(query), query), true,
+    "search page bound to the operation query");
+  assert.equal(isExpectedConsentPage("https://www.google.com/search?q=other", query), false,
+    "another query is not this operation");
+  assert.equal(isExpectedConsentPage("https://www.google.com/preferences", query), false,
+    "settings page is not a consent page");
+  assert.equal(isExpectedConsentPage("https://www.google.com/", query), false);
+  assert.equal(isExpectedConsentPage("http://consent.google.com/x", query), false,
+    "http is not accepted");
+  assert.equal(isExpectedConsentPage("https://user:pass@consent.google.com/x", query), false,
+    "credentials are not accepted");
+  assert.equal(isExpectedConsentPage("https://consent.google.com.evil.org/x", query), false,
+    "lookalike host is not the consent host");
+  assert.equal(isExpectedConsentPage("not a url", query), false);
 });

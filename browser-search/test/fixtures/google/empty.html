@@ -1,8 +1,13 @@
 <!doctype html><meta charset="utf-8"><title>Fixture Google empty</title>
-<!-- Live zero-results shape observed 2026-11-18: #rso present, no table
-     rows, only an AI answer block and a suggestion block. -->
-<div id="rso" class="dURPMd">
-<div class="MjjYud"></div>
-<div class="MjjYud"><div class="Ww4FFb vt6azd"><a href="/goto?url=fixture-ai-token"><span class="V9tjod"><h3 role="heading">AI answer for random query</h3></span></a></div></div>
-<div class="MjjYud"><div class="kb0PBd A9Y9g" data-snc="1"><h3><a href="/goto?url=fixture-suggest-1">Suggestion one</a></h3></div><div class="kb0PBd A9Y9g" data-snc="1"><h3><a href="/goto?url=fixture-suggest-2">Suggestion two</a></h3></div></div>
-</div>
+<!-- Documented classic Google empty page (the long-standing no-results
+     phrasing) — the positive empty-state marker. #rso is present but empty:
+     the marker, not the container, decides. The 2026 layout live-probed
+     2026-11-18 (RU and EN) does not show this text, so on that layout a real
+     empty state is reported as markup_changed (honest fallback). -->
+<div id="rso" class="dURPMd"></div>
+<p>Your search - fixture empty query - did not match any documents.</p>
+<p>Please try the following:</p>
+<ul>
+<li><a href="/goto?url=fixture-suggest-1">fixture suggestion one</a></li>
+<li><a href="/goto?url=fixture-suggest-2">fixture suggestion two</a></li>
+</ul>

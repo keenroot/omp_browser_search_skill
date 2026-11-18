@@ -1,29 +1,52 @@
 {
   "contract": "04-google",
-  "check": "G01/G04/G05 fixtures",
-  "method": "browser-level: production DOM programs (extractGoogleDocument, classifyGoogleDocument, clickConsentReject) from browser-search/src/google.js executed in managed Chromium (Chrome for Testing 150.0.7871.24, headless) on fixture HTML served at routable fixture URLs (https://www.google.com/fixture/<name>); no Google search response received",
+  "check": "G01/G02/G03/G04/G05 fixtures (re-run after C04-R1..R4 fixes)",
+  "method": "browser-level: production DOM programs (extractGoogleDocument, classifyGoogleDocument, clickConsentReject) from browser-search/src/google.js executed in managed Chromium (Chrome for Testing 150.0.7871.24, headless) on fixture HTML served at routable fixture URLs; no Google search response received. Consent fixtures are served on https://consent.google.com/fixture/<name> — an expected consent page class for the production in-page page-binding check (consent-dedicated host, any path); the negative consent-wrongpage case serves the same consent body on a non-search path of www.google.com.",
   "ompRouteGuard": {
     "fact": "OMP 18.22.0 tab.route refuses to fulfill the main document for https://www.google.com/search?q=<non-empty>: the registration is accepted and listed by tab.routes(), but the document is never fulfilled. Scope pinned empirically: google.com/search?q=a (no www) routed; www.google.com/search?x=1 routed; www.google.com/search?q= (empty) routed; www.google.com/search2?q=a routed; www.google.com/search?q=a and ?q=a&hl=ru not routed. No CDP Fetch session (secondary or default) observes that main-document request. No fixture delivery mechanism exists for the production SERP URL; adapter-level navigation/URL-check/wait are covered by unit tests and the live run instead.",
     "evidence": "tab.routes() listed the exact pattern while the real Google page loaded; one-character URL variants routed normally"
   },
-  "fixtureProvenance": "fixture DOM models the live layout observed 2026-11-18 (rso table rows, AI/suggestion div chains, ad labels, consent buttons, sorry-page widgets); /goto tokens in hrefs are synthetic; consent fixture models consent->SERP by template clone without navigation",
+  "fixtureProvenance": "fixture DOM models the live layout observed 2026-11-18 (rso table rows, AI/suggestion div chains, ad labels, consent buttons, sorry-page widgets); /goto tokens in hrefs are synthetic; consent fixture models consent->SERP by template clone without navigation; empty fixture uses the documented classic no-results phrasing as the positive empty marker (the 2026 RU/EN layout live-probed 2026-11-18 does not show this text and degrades to markup_changed)",
+  "emptyProbe": {
+    "method": "diagnostic probes (not ordinary production searches): a meaningless query on the live endpoint, headless, RU default and hl=en, 2026-11-18",
+    "observation": "#rso present, 0 tr rows, only a single AI-overview div child; no classic no-results phrase in the body (EN 'did not match any documents' absent, RU 'не найдено ни одного документа' absent, 'please try the following' absent); body text ~750-820 chars total"
+  },
   "result": {
     "organic": {
       "engineStatus": "ok",
       "count": 3,
-      "urlStatuses": [
-        "unresolved",
-        "direct",
-        "decoded"
-      ]
+      "urlStatuses": ["unresolved", "direct", "decoded"]
     },
     "empty": {
       "engineStatus": "empty",
-      "count": 0
+      "count": 0,
+      "hasEmptyMarker": true,
+      "rowsTotal": 0
     },
     "unknown": {
       "engineStatus": "markup_changed",
       "count": 0
+    },
+    "rso-changed": {
+      "engineStatus": "markup_changed",
+      "count": 0,
+      "rowsTotal": 1,
+      "cards": 0,
+      "hasEmptyMarker": false,
+      "message": "Google result rows exist but none matched the expected card structure"
+    },
+    "rso-underloaded": {
+      "engineStatus": "markup_changed",
+      "count": 0,
+      "hasRso": true,
+      "rowsTotal": 0,
+      "hasEmptyMarker": false
+    },
+    "organic-access-denied": {
+      "engineStatus": "ok",
+      "count": 1,
+      "hasUnusualTraffic": false,
+      "note": "organic title/snippet contain the challenge heuristic phrase; on a SERP the text heuristic does not fire (C04-R3)"
     },
     "consent": {
       "engineStatus": "needs_user_action",
@@ -32,29 +55,56 @@
       "afterConsent": {
         "status": "ok",
         "count": 1,
-        "click": {
-          "found": 1,
-          "clicked": true
-        }
+        "click": { "found": 1, "clicked": true, "reason": "ok" }
       }
     },
     "consent-accept-only": {
       "engineStatus": "needs_user_action",
       "count": 0,
-      "rejectLabel": null
+      "rejectLabel": null,
+      "clickRefused": { "found": 0, "clicked": false, "reason": "not_found" }
+    },
+    "consent-ambiguous": {
+      "engineStatus": "needs_user_action",
+      "count": 0,
+      "rejectLabel": null,
+      "clickRefused": { "found": 2, "clicked": false, "reason": "ambiguous" },
+      "note": "two different recognized reject-all labels, each once: no click (C04-R1)"
+    },
+    "consent-no-marker": {
+      "engineStatus": "needs_user_action",
+      "count": 0,
+      "rejectLabel": "Reject all",
+      "clickRefused": { "found": 0, "clicked": false, "reason": "no_consent_marker" },
+      "note": "snapshot carries a recognized label but the in-page program re-verifies the consent structure at the moment of the action and refuses (C04-R1)"
+    },
+    "consent-wrongpage": {
+      "engineStatus": "needs_user_action",
+      "count": 0,
+      "rejectLabel": "Reject all",
+      "clickRefused": { "found": 0, "clicked": false, "reason": "wrong_page" },
+      "note": "consent body served on a non-search, non-consent path: the in-page page binding refuses the click (C04-R1)"
     },
     "challenge": {
       "engineStatus": "needs_user_action",
       "count": 0,
       "reason": "explicit_challenge_widget",
-      "instruction": true
+      "instruction": true,
+      "hasUnusualTraffic": true
     },
     "cleanup": true
   },
   "assertions": {
     "organic": "3 results; Unicode title intact; snippet boundaries (present/absent/present); /goto token unresolved with bounded diagnosticHref; direct href kept with query and fragment; /url?q= single-decoded; extractedCount 3 before limit; ranks 1-3",
-    "consent": "consent page yields zero results (not a SERP); unambiguous 'Reject all' clicked exactly once via the production program; after the click the same tab classifies ok with the SERP result; 'Accept all' never clicked",
-    "consent-accept-only": "no reject-all label found; no click attempted; paused for a manual action",
+    "empty": "documented classic no-results marker fires on a page with an empty #rso container; status empty",
+    "rso-changed": "#rso with rows whose heading is no longer h3: rows exist yet none is recognized -> markup_changed, never empty (C04-R2)",
+    "rso-underloaded": "#rso present without rows and without a confirmed empty marker -> markup_changed (C04-R2)",
+    "organic-access-denied": "organic result titled/snippeted with the heuristic phrase classifies ok and the extractor keeps hasUnusualTraffic false on a SERP (C04-R3); the same heuristic still fires on the non-SERP challenge page",
+    "consent": "consent page yields zero results (not a SERP); unambiguous 'Reject all' clicked exactly once via the production in-page program (which re-confirms page, consent marker and unique target); after the click the same document classifies ok with the SERP result; 'Accept all' never clicked",
+    "consent-accept-only": "no reject-all label found; no click attempted (not_found); paused for a manual action",
+    "consent-ambiguous": "two recognized reject-all targets -> no click (ambiguous); paused for a manual action (C04-R1)",
+    "consent-no-marker": "recognized label in the snapshot but no consent structure -> in-page refusal (no_consent_marker) (C04-R1)",
+    "consent-wrongpage": "consent body on an unexpected page -> in-page refusal (wrong_page) (C04-R1)",
     "challenge": "paused for a manual action with an explicit instruction; reason explicit_challenge_widget (fixture served off the /sorry path)"
   }
 }

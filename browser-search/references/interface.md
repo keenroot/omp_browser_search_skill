@@ -275,45 +275,80 @@ await api.close({ taskId: "t_…" });
   div-цепочки вне строк таблицы и не собираются. Классы (`mslg`, `dUH2Zd`…)
   хешированные и ротирующиеся; селекторы — наблюдаемые, при смене вёрстки —
   `markup_changed`, не пустая выдача.
-- Пустая выдача (live-наблюдение 2026-11-18, RU): валидный SERP с `#rso` и
-  нулём органических строк (AI/suggestion-блоки без классического
-  «не найдено ни одного документа»). Подтверждается после ограниченного
-  ожидания (≤10 s); строки без ссылки `h3 a[href]` — `markup_changed`,
-  а не empty.
+- Пустая выдача: только положительный задокументированный признак —
+  классическая формулировка «не найдено документов» Google
+  (EN/RU/DE/FR/ES/IT) на странице без распознанных карточек. Живые
+  пробы 2026-11-18 (RU и EN) показали: в вёрстке 2026 этот текст отсутствует
+  (`#rso` с нулём строк, только AI-блок), поэтому реальный empty в этой
+  вёрстке честно отдаётся как `markup_changed`. Пустой/недогруженный
+  контейнер `#rso`, отсутствие контейнера и строки, не распознанные как
+  карточки (`rowsTotal > 0` при нуле карточек) — всегда
+  `markup_changed`, догадка «пусто» не делается. Подтверждение — после
+  ограниченного ожидания (≤10 s).
 - `src/google-url.js`: live-органика 2026 — относительные
   `/goto?url=<непрозрачный CAES… токен>`: токен никогда не декодируется,
   результат `url:null`, `urlStatus:"unresolved"`, `diagnosticHref` ≤500.
-  Документированная классическая обёртка `/url?q=…` (один `q`, один
-  decode, `assessUrl`, без credentials, результат на host-е google.com
-  отклоняется) даёт `decoded`; прямые внешние HTTP(S) — `direct`.
-  Прочие href на google.com и всё недостоверное — `unresolved`.
-  Разрешение назначения по навигации — только в reader (этап 05).
+  Консервативная проверка «внутреннего» хоста
+  (`google.com`/`*.google.com`, включая trailing-dot форму
+  `www.google.com.`) применяется одинаково к исходному href и к
+  декодированному назначению: любая URL на внутреннем хосте
+  (неизвестные обёртки включено) — `unresolved`, никогда не публикуется как
+  direct; decode разрешённого формата `/url?q=…` (один `q`, один decode,
+  `assessUrl`, без credentials) происходит только на подтверждённых
+  хостах `google.com`/`www.google.com`, внутреннее назначение отклоняется
+  (защита от цикла) — `decoded`; прямые внешние HTTP(S) — `direct`
+  (query/fragment сохраняются). Разрешение назначения по навигации — только
+  в reader (этап 05).
 - Consent: страница согласия не выдаётся за SERP (0 результатов,
-  `needs_user_action`, `reason:"explicit_consent_widget"`). Единственный
-  автодействие — один клик однозначно найденного «отклонить всё»
-  (ровный trimmed текст ровно один раз; наборы
-  `["Alle ablehnen","Reject all"]` — DE наблюдалось в 00, EN документирован);
-  «Accept all» никогда не кликается; неоднозначность — ручная пауза.
-  Live-consent в RU-прогоне не появлялось — fixture-верификация.
+  `needs_user_action`, `reason:"explicit_consent_widget"`; хост
+  `consent.google.com` — экран согласия, пока он не рендерит SERP).
+  Единственное автодействие — один клик «отклонить всё», и только когда:
+  (1) страница — ожидаемая для операции (её search-URL с точным `q` или
+  consent-хост, любой путь; http/credentials/port отклоняются), (2) в
+  снапшоте ровно одна распознанная цель во всём наборе кнопок
+  (ровный trimmed текст из `["Alle ablehnen","Reject all"]`; ДВА разных
+  распознанных ярлыка или повтор ярлыка — неоднозначно), (3) in-page
+  программа повторно подтверждает в момент действия страницу,
+  consent-структуру и единственную цель (те же селекторы/нормализация,
+  что в снапшоте; без аргументов, closure-free). Любое несоответствие —
+  ручная пауза, клик не выполняется. «Accept all» никогда не кликается.
+  Автоклик — не более одного на операцию: факт выполненного клика
+  записывается в `pendingState` (`consentClicked`), и resume после
+  автоклика исключительно перечитывает состояние. Live-consent в
+  RU-прогоне не появлялось — fixture-верификация (включая негативные
+  кейсы: две цели, отсутствие consent-структуры, чужая страница).
 - CAPTCHA/unusual traffic (live `/sorry/index`, `form#captcha-form`,
   reCAPTCHA) → общий `needs_user_action` (lifecycle, не терминальный
   `blocked`): `reason` `google_sorry_challenge` (путь `/sorry`) или
-  `explicit_challenge_widget`. Resume перечитывает страницу, не повторяет
-  submit; без явного продолжения — пауза до TTL.
+  `explicit_challenge_widget`. Challenge привязан к маршруту
+  (`/sorry`) и структурным признакам экрана проверки; текстовая эвристика
+  («unusual traffic» и т.п.) учитывается только вне SERP и вне
+  consent-страницы — органический результат с такой фразой в title/snippet
+  не вызывает паузу. Resume перечитывает страницу, не повторяет submit; без
+  явного продолжения — пауза до TTL.
 - Один closure-free `extractGoogleDocument` — на live DOM и на fixture HTML
-  (≤64 строки, title/snippet ≤300/400, href ≤2049). Ожидаемые статусы:
-  challenge > consent > ok > empty > markup_changed.
+  (≤64 строки, title/snippet ≤300/400, href ≤2049, плюс структурные
+  сигналы: `rowsTotal`, `hasEmptyMarker`, признаки challenge/consent).
+  Ожидаемые статусы: challenge > consent > ok > empty (только при
+  положительном маркере) > markup_changed.
 - Навигация ≤30 s; DOM-ожидание ≤10 s с интервалом 250 ms, отдельное
   чтение ≤10 s; все ограничены остатком stage deadline. Терминальные исходы
   закрывают slot; ручная пауза сохраняет вкладку.
 - Проверки: тот же unit-прогон; OMP: `testing/live-google.js`,
   `runGoogleLive({browser})` — ровно один живой запрос, без автоповторов
   (при паузе возвращает `api` для явного resume). `runGoogleFixtures({browser})`
-  исполняет production DOM-программы на fixture HTML в Chromium: OMP 18.22.0
-  намеренно не routует главный документ `www.google.com/search?q=<непустой>`
-  (anti-spoofing guard: регистрация принимается и видна в `tab.routes()`,
-  документ не подаётся), поэтому fixture-прогон — browser-level, а
-  адаптер-level навигация/проверка URL покрываются unit-тестами и live-прогоном.
+  исполняет production DOM-программы на fixture HTML в Chromium (12 кейсов:
+  organic/empty/unknown/rso-changed/rso-underloaded/organic-access-denied/
+  consent/consent-accept-only/consent-ambiguous/consent-no-marker/
+  consent-wrongpage/challenge): OMP 18.22.0 намеренно не routует главный
+  документ `www.google.com/search?q=<непустой>` (anti-spoofing guard:
+  регистрация принимается и видна в `tab.routes()`, документ не подаётся),
+  поэтому fixture-прогон — browser-level, а адаптер-level
+  навигация/проверка URL покрываются unit-тестами и live-прогоном.
+  Consent-фикстуры подают на `consent.google.com/fixture/…` (ожидаемый
+  consent-хост — в этом классе страниц in-page page-binding срабатывает),
+  негатив consent-wrongpage — тот же consent-body на неприменимом пути
+  www.google.com.
 
 ## Лимиты (окончательные)
 

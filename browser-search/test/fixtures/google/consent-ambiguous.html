@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>Fixture Google consent, ambiguous</title>
+<!-- Consent screen with TWO different recognized reject-all labels (a
+     localized and an English clone), each exactly once: ambiguous. The
+     adapter must not click and must pause for a manual action. -->
+<div id="consent-root" role="dialog" aria-label="consent fixture">
+<form action="/consent">
+<button type="button" id="rejectall-de">Alle ablehnen</button>
+<button type="button" id="rejectall-en">Reject all</button>
+<button type="submit" id="acceptall">Accept all</button>
+</form>
+</div>

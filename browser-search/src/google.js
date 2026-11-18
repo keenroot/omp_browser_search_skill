@@ -16,36 +16,75 @@ export function googleSearchUrl(query) {
 // else is a manual pause. "Accept all" is never clicked.
 export const GOOGLE_REJECT_ALL_LABELS = Object.freeze(["Alle ablehnen", "Reject all"]);
 
+// Unambiguous means exactly ONE recognized reject-all target among ALL
+// candidate buttons: two different recognized labels (e.g. a localized and
+// an English clone), or any label appearing twice, is a manual pause.
 export function findRejectAllLabel(buttonTexts) {
   if (!Array.isArray(buttonTexts)) {
     return null;
   }
-  const exact = (label) =>
-    buttonTexts.filter((text) => String(text ?? "").trim() === label).length === 1;
-  for (const label of GOOGLE_REJECT_ALL_LABELS) {
-    if (exact(label)) {
-      return label;
-    }
-  }
-  return null;
+  const recognized = buttonTexts
+    .map((text) => Array.from(String(text ?? "").trim()).join(""))
+    .filter((text) => GOOGLE_REJECT_ALL_LABELS.includes(text));
+  return recognized.length === 1 ? recognized[0] : null;
 }
 
-// Fixed in-page program. The label argument is a constant from the observed
-// set above, never page data. Clicks at most one uniquely identified button.
-export function clickConsentReject(label) {
-  const norm = (value) => Array.from(String(value ?? "")).join("");
-  const wanted = norm(label);
+// Fixed in-page program, no arguments: it re-confirms at the moment of the
+// action that this is still the expected consent page and that exactly one
+// recognized reject-all target exists, using the same candidate set,
+// normalization and label set as the snapshot. Clicks at most one button.
+export function clickConsentReject() {
+  // Closure-free: this program is serialized into the page, so the label set
+  // is inlined here (the same fixed constants as GOOGLE_REJECT_ALL_LABELS).
+  const norm = (value) => Array.from(String(value ?? "").trim()).join("");
+  const labels = new Set(["Alle ablehnen", "Reject all"]);
+  const onConsentPage =
+    location.origin === "https://consent.google.com" ||
+    ((location.origin === "https://www.google.com" || location.origin === "https://google.com") &&
+      location.pathname === "/search");
+  if (!onConsentPage) {
+    return { found: 0, clicked: false, reason: "wrong_page" };
+  }
+  let hasConsentMarker = false;
+  try {
+    hasConsentMarker = document.querySelector(
+      'iframe[src*="consent"], form[action*="consent"], [data-consent], [role="dialog"][aria-label*="consent" i], [role="dialog"][aria-label*="privacy" i]',
+    ) !== null;
+  } catch {
+    hasConsentMarker = false;
+  }
+  if (!hasConsentMarker) {
+    return { found: 0, clicked: false, reason: "no_consent_marker" };
+  }
   const candidates = Array.from(
     document.querySelectorAll('button, a[role="button"], [role="button"], input[type="submit"]'),
-  );
-  const matches = candidates.filter(
-    (el) => norm(el.textContent) === wanted || norm(el.value) === wanted,
-  );
-  if (matches.length !== 1) {
-    return { found: matches.length, clicked: false };
+  ).slice(0, 16);
+  const recognized = candidates.filter((el) => labels.has(norm(el.textContent || el.value)));
+  if (recognized.length !== 1) {
+    return { found: recognized.length, clicked: false, reason: recognized.length ? "ambiguous" : "not_found" };
   }
-  matches[0].click();
-  return { found: 1, clicked: true };
+  recognized[0].click();
+  return { found: 1, clicked: true, reason: "ok" };
+}
+
+// Expected pages for the consent auto-action, checked before the click is
+// dispatched: the consent-dedicated host (any path) or the engine search
+// page bound to this operation's exact query. Anything else — settings,
+// other paths, another query — gets no automatic click.
+export function isExpectedConsentPage(href, query) {
+  let url;
+  try {
+    url = new URL(href);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
+  if (url.hostname === "consent.google.com") return true;
+  return (
+    (url.hostname === "www.google.com" || url.hostname === "google.com") &&
+    url.pathname === "/search" &&
+    url.searchParams.get("q") === query
+  );
 }
 
 // A fixed, closure-free DOM program, used unchanged on live and fixture pages.
@@ -66,6 +105,9 @@ export function extractGoogleDocument() {
   const AD_LABELS = new Set(["Реклама", "Реклама.", "Ad", "Sponsored", "Anzeige", "Annonce"]);
   const cards = [];
   let malformedCards = 0;
+  // Total row count (uncapped) is a structure signal: rows that exist but
+  // yield no card mean the card markup changed, not an empty result set.
+  const rowsTotal = document.querySelectorAll("#rso tr").length;
   const rows = Array.from(document.querySelectorAll("#rso tr")).slice(0, 64);
   for (const row of rows) {
     if (row.closest('[aria-hidden="true"], [data-text-ad="true"]')) continue;
@@ -105,26 +147,47 @@ export function extractGoogleDocument() {
     document.querySelectorAll('button, a[role="button"], [role="button"], input[type="submit"]'),
   )
     .slice(0, 16)
-    .map((el) => bounded(el.textContent || el.value, 40))
+    .map((el) => bounded((el.textContent || el.value || "").trim(), 40))
     .filter(Boolean);
+  const hasRso = has("#rso");
+  const hasChallengeWidget = has(
+    '#captcha-form, form[action*="/sorry"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .g-recaptcha, #recaptcha, [data-sitekey], #challenge-form, form[action*="challenge"], form[action*="anomaly"], input[name="g-recaptcha-response"], input[name="cf-turnstile-response"]',
+  );
+  const hasConsentWidget = has(
+    'iframe[src*="consent"], form[action*="consent"], [data-consent], [role="dialog"][aria-label*="consent" i], [role="dialog"][aria-label*="privacy" i]',
+  );
+  const consentOrigin = location.origin === "https://consent.google.com";
+  // Text heuristics for a challenge screen apply only where the text IS the
+  // page: not on a SERP (organic snippets may quote such phrases) and not on
+  // a consent screen. Route (/sorry) and structural widget signals stay
+  // authoritative everywhere.
+  const hasUnusualTraffic =
+    !hasRso && !hasConsentWidget && !consentOrigin &&
+    /unusual traffic|checking your browser|access denied|verify you are human/i.test(
+      (document.title || "") + "\n" + bodyText.slice(0, 2000),
+    );
+  // Positive empty-state sign: the documented classic Google no-results
+  // phrasing (the long-standing empty page). The 2026 layout live-probed
+  // 2026-11-18 (RU and EN) does not show this text, so on that layout a real
+  // empty state degrades to markup_changed instead of a guess; a language
+  // miss never produces a false empty.
+  const hasEmptyMarker = /did not match any documents|не найдено ни одного документа|keine Dokumente gefunden|n'a correspondu à aucun document|no coincidía con ningún documento|non corrispondeva a nessun documento/i.test(
+    (document.title || "") + "\n" + bodyText.slice(0, 4000),
+  );
   return {
     href: bounded(location.href, 12000),
     timeOrigin: performance.timeOrigin,
     readyState: document.readyState,
     cards,
     malformedCards,
-    hasRso: has("#rso"),
+    rowsTotal,
+    hasRso,
     onSorryPath: location.pathname.startsWith("/sorry"),
-    hasChallengeWidget: has(
-      '#captcha-form, form[action*="/sorry"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .g-recaptcha, #recaptcha, [data-sitekey], #challenge-form, form[action*="challenge"], form[action*="anomaly"], input[name="g-recaptcha-response"], input[name="cf-turnstile-response"]',
-    ),
-    hasUnusualTraffic: /unusual traffic|checking your browser|access denied|verify you are human/i.test(
-      (document.title || "") + "\n" + bodyText.slice(0, 2000),
-    ),
-    hasConsentWidget: has(
-      'iframe[src*="consent"], form[action*="consent"], [data-consent], [role="dialog"][aria-label*="consent" i], [role="dialog"][aria-label*="privacy" i]',
-    ),
-    consentOrigin: location.origin === "https://consent.google.com",
+    hasChallengeWidget,
+    hasUnusualTraffic,
+    hasConsentWidget,
+    consentOrigin,
+    hasEmptyMarker,
     buttonTexts,
   };
 }
@@ -142,7 +205,10 @@ export function classifyGoogleDocument(page, limit) {
       instruction: CHALLENGE_INSTRUCTION,
     } };
   }
-  if (p.consentOrigin === true || p.hasConsentWidget === true) {
+  // The consent-dedicated host is a consent screen unless it actually
+  // renders a SERP (a layout that resolves consent inline on that host, or
+  // the fixture model of the click continuation without navigation).
+  if (p.hasConsentWidget === true || (p.consentOrigin === true && !(p.cards?.length))) {
     return { status: "needs_user_action", results: [], pending: {
       reason: "explicit_consent_widget",
       instruction: CONSENT_INSTRUCTION,
@@ -158,15 +224,19 @@ export function classifyGoogleDocument(page, limit) {
       })),
     };
   }
-  // A validated SERP without any result row (live-observed zero-results
-  // shape: AI/suggestion blocks only) is empty. A missing container or rows
-  // whose shape is not the expected one is markup change, not empty.
-  if (p.hasRso === true && !(p.malformedCards > 0)) {
+  // Empty requires the positive documented no-results marker on a page with
+  // no recognized organic card. An empty/underloaded container, a missing
+  // container, or rows whose shape is not the expected one are a markup
+  // change, never a guess of "empty".
+  if (p.hasEmptyMarker === true) {
     return { status: "empty", extractedCount: 0, results: [] };
   }
   return { status: "markup_changed", results: [], error: {
     code: "markup_changed",
-    message: "Google organic result rows or the result container were not found",
+    message:
+      (p.hasRso === true && p.rowsTotal > 0
+        ? "Google result rows exist but none matched the expected card structure"
+        : "Google organic result rows, the result container, or a confirmed empty-state marker were not found"),
   } };
 }
 
@@ -218,6 +288,9 @@ export function createGoogleAdapter() {
       // the engine host and the search query still have to belong to this
       // operation. Never submit or re-click on resume.
       const query = resume ? ctx.state?.query : ctx.query;
+      // A consent auto-click already performed for this operation (recorded
+      // in pendingState) means resume re-reads state only, never re-clicks.
+      const alreadyAutoClicked = resume && ctx.state?.consentClicked === true;
       while (true) {
         if (remaining() < 1) return failure("timeout");
         const page = await deadlineCall(
@@ -228,14 +301,19 @@ export function createGoogleAdapter() {
         const outcome = classifyGoogleDocument(page, limit);
         if (outcome.status === "needs_user_action") {
           const isConsent = outcome.pending.reason === "explicit_consent_widget";
-          if (isConsent && !consentClicked) {
+          // Before dispatching the auto-click: the page must still be the
+          // expected one for this operation (its search URL or the consent
+          // host) and the snapshot must carry exactly one recognized
+          // reject-all target. The in-page program re-confirms the page,
+          // the consent marker and the unique target at the moment of the
+          // action. Any miss is a manual pause, never a click.
+          if (isConsent && !consentClicked && !alreadyAutoClicked) {
             const label = findRejectAllLabel(page.buttonTexts);
-            if (label) {
-              consentClicked = true;
+            if (label && isExpectedConsentPage(page.href, query)) {
               let clicked = false;
               try {
                 const result = await deadlineCall(
-                  ctx.browser.tab(record.name).evaluate(clickConsentReject, label),
+                  ctx.browser.tab(record.name).evaluate(clickConsentReject),
                   Math.min(10000, remaining()),
                 );
                 clicked = result && result.clicked === true;
@@ -245,17 +323,27 @@ export function createGoogleAdapter() {
                 clicked = /context|navigat|destroyed/i.test(String(cause?.message ?? cause));
               }
               if (clicked) {
+                consentClicked = true;
                 await sleep(Math.min(700, Math.max(0, remaining())));
                 continue;
               }
             }
           }
           keep = true;
-          return { ...outcome, pendingState: { slot, documentKey, limit, query } };
+          return { ...outcome, pendingState: { slot, documentKey, limit, query, consentClicked } };
         }
-        const url = new URL(page.href);
-        if (url.origin !== "https://www.google.com" || url.pathname !== "/search" ||
-            url.searchParams.get("q") !== query) {
+        let url;
+        try {
+          url = new URL(page.href);
+        } catch {
+          return failure("page_changed");
+        }
+        const isSearchPage =
+          url.origin === "https://www.google.com" && url.pathname === "/search" &&
+          url.searchParams.get("q") === query;
+        // The wait window can cover an in-flight consent redirect: the
+        // consent host is an expected page for this operation as well.
+        if (!isSearchPage && !isExpectedConsentPage(page.href, query)) {
           return failure("page_changed");
         }
         if (outcome.status === "ok") return outcome;

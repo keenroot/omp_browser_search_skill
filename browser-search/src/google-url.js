@@ -8,6 +8,15 @@ import { LIMITS } from "./version.js";
 // `/url?q=<percent-encoded destination>` redirect form. Everything else on
 // Google hosts stays unresolved; the destination of an unresolved href is
 // resolved by navigation only in the read stage (CONTRACT_05).
+// Conservative internal-host check, applied identically to the original href
+// and to any decoded destination. Covers subdomains (consent.google.com,
+// accounts.google.com, ...) and the trailing-dot FQDN form (www.google.com.);
+// lookalikes such as google.com.evil.org are external.
+export function isInternalGoogleHost(host) {
+  const h = String(host ?? "").toLowerCase().replace(/\.$/, "");
+  return h === "google.com" || h.endsWith(".google.com");
+}
+
 export function resolveGoogleHref(href) {
   const unresolved = () => ({
     url: null,
@@ -23,10 +32,15 @@ export function resolveGoogleHref(href) {
   } catch {
     return unresolved();
   }
-  const googleHost =
-    parsed.hostname === "google.com" || parsed.hostname === "www.google.com";
-  if (googleHost) {
+  if (isInternalGoogleHost(parsed.hostname)) {
     if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) {
+      return unresolved();
+    }
+    // Decoding happens only on the confirmed wrapper hosts. Any other URL on
+    // an internal Google host — unknown wrappers included — is never
+    // published as an article URL.
+    const normalizedHost = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    if (normalizedHost !== "google.com" && normalizedHost !== "www.google.com") {
       return unresolved();
     }
     // Confirmed opaque token wrapper (observed 2026-11-17/18). One decode of
@@ -36,14 +50,14 @@ export function resolveGoogleHref(href) {
     }
     // Classic documented redirect form: the single q parameter carries the
     // percent-encoded destination. One decode, full URL policy on the result,
-    // and Google-host results are rejected (wrapper cycle protection).
+    // and internal Google destinations are rejected (wrapper cycle
+    // protection, same conservative host check).
     if (parsed.pathname === "/url" && parsed.searchParams.getAll("q").length === 1) {
       const target = assessUrl(parsed.searchParams.get("q"));
       if (!target.ok) {
         return unresolved();
       }
-      const host = new URL(target.url).hostname;
-      if (host === "google.com" || host === "www.google.com" || host.endsWith(".google.com")) {
+      if (isInternalGoogleHost(new URL(target.url).hostname)) {
         return unresolved();
       }
       return { url: target.url, urlStatus: "decoded" };

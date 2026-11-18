@@ -2,9 +2,9 @@
   "contract": "04-google",
   "check": "G00",
   "method": "single ordinary live production search through the installed adapter path (createFacade + createGoogleAdapter + createBrowserAdapter, headed managed Chromium, engineMode google test config source, no shipped config touched); exactly one search, no re-trigger",
-  "queryFingerprint": { "len": 20, "sum": 2076, "note": "query published as fingerprint only, per COMMON rule 8" },
-  "requestedUrl": "https://www.google.com/search?q=Python%20documentation",
-  "finalUrl": "not captured in this run; the same query observed live the same day (diagnostic, RU region) landed on https://www.google.com/search?q=Python%20documentation&sei=<opaque token>; no consent redirect on the new IP",
+  "queryFingerprint": { "len": 20, "sum": 2076, "note": "query published as fingerprint only (method: length + sum of code points), per COMMON rule 8" },
+  "requestedUrl": "https://www.google.com/search?q=<redacted: query fingerprint len 20, sum 2076>",
+  "finalUrl": "not captured in this run; the same query observed live the same day (diagnostic, RU region) landed on https://www.google.com/search?q=<redacted: same fingerprint>&sei=<opaque token>; no consent redirect on the new IP",
   "result": {
     "status": "ok",
     "elapsedMs": 2281,
