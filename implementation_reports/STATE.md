@@ -1,15 +1,15 @@
 # STATE — OMP browser-search
 
-Обновлено: 2026-11-18. C04-R1–R4 исправлены IMPLEMENTER; ожидается повторное независимое ревью 04. Контракт 05 не начат.
+Обновлено: 2026-11-18. Повторное ревью CONTRACT_04 завершено. Контракт 05 не начат.
 
 ## Текущий результат
 
-- 04: **PASS IMPLEMENTER (после C04-R1–R4)**, ожидает повторного ревью. Ревью №1 — CHANGES_REQUIRED по `7645cbe4b3929baee9be7456eb111e4fac8e4e86`, `implementation_reports/04-review.md`. Все четыре замечания исправлены и закрыты регрессиями (раздел «Ревью» в отчёте 04): R1 — page-binding до автоклика + in-page re-verify + ровно одна цель + не более одного автоклика на операцию (`pendingState.consentClicked`, resume перечитывает); R2 — empty только по положительному маркеру, `rowsTotal>0` без карточек и пустой/недогруженный контейнер → `markup_changed`; R3 — текстовая challenge-эвристика только вне SERP/consent; R4 — консервативная проверка внутренних хостов (включая trailing-dot) к href и назначению, decode только на подтверждённых хостах.
+- 04: **CHANGES_REQUIRED REVIEWER** по `badd2c101ff8e6becd71d30d8277e61cd29f0c4f`. C04-R3/R4 закрыты. C04-R1 открыт из-за повторного клика, неполной проверки цели и страницы, а также допуска consent-хоста к выдаче. C04-R2 открыт из-за ложного empty при совпадении фразы в изменённой выдаче. Независимо повторены 79/79 тестов. Подробности в `04-review.md`.
 - Live-поиск G00 (production-путь, `ok`, extracted 5 / returned 3, все `/goto` unresolved) свидетельствован **до** исправлений; повтор не делался (ровно один обычный production-поиск на контракт; по ревью достаточно fixtures/инъекций; наблюдаемый live-путь исправлениями не меняется). Независимый live-прогон — NOT_RUN.
 - Google-фикстуры: **12 кейсов** (organic/empty/unknown/rso-changed/rso-underloaded/organic-access-denied/consent/consent-accept-only/consent-ambiguous/consent-no-marker/consent-wrongpage/challenge) исполнены в реальном Chromium **browser-level** после исправлений; consent-фикстуры — на `consent.google.com/fixture/…` (ожидаемый consent-хост, где in-page page-binding срабатывает), негатив wrongpage — тот же body на неприменимом пути www.google.com. Адаптер-level fixture-прогон на production-URL невозможен: OMP 18.22.0 anti-spoofing guard (регистрация в `tab.routes()`, документ не подаётся; CDP Fetch document-request не видит) — зафиксировано в отчёте и `04-fixtures.json`.
 - Unit: **79/79 PASS** (65 прежних core/facade/DDG + 14 Google, включая 5 регрессий C04-R1 и расширенные G02/G04). Лог: `implementation_reports/evidence/04-tests.txt`.
 - Sвидетельства: `implementation_reports/evidence/04-live.json` (live, fingerprint-редакция), `04-fixtures.json` (Chromium-fixture после исправлений, не live Google), `04-tests.txt`. Запросы/токены не публикуются (fingerprint и префикс+длина).
-- Следующий шаг — повторное независимое ревью 04 (закрытие C04-R1–R4), затем назначение CONTRACT_05. Контракт 05 зависит от принятия 04.
+- Следующий шаг — точечные исправления C04-R1/R2 и повторное ревью 04. Контракт 05 зависит от принятия 04.
 
 ## Принятые зависимости
 
