@@ -4,6 +4,7 @@ import {
   createGoogleAdapter,
   googleSearchUrl,
   classifyGoogleDocument,
+  extractGoogleDocument,
   findRejectAllLabel,
   isExpectedConsentPage,
   isBoundSearchPage,
@@ -148,9 +149,10 @@ test("G03 unresolved href never becomes the article URL and direct is not declar
 const boundHref = "https://www.google.com/search?q=fixture";
 
 test("G04 empty, challenge, changed DOM and consent classify to different outcomes", () => {
-  // Empty requires the positive documented marker (verified outside the
-  // result rows by the extractor), zero rows of any shape, and the search
-  // page of the original query (C04-R2).
+  // Empty requires the positive documented marker (verified by the extractor
+  // inside a visible dedicated empty-state block — never the title, hidden
+  // text, or result cards), zero rows of any shape, and the search page of
+  // the original query (C04-R2).
   assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true, rowsTotal: 0, href: boundHref }, 5, "fixture").status, "empty");
   assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true, href: boundHref }, 5, "fixture").status, "empty");
   // C04-R2 combined: the marker phrase plus unrecognized rows is changed
@@ -589,4 +591,86 @@ test("C04-R1 expected-consent-page binding rules", () => {
   assert.equal(isExpectedConsentPage("https://consent.google.com.evil.org/x", query), false,
     "lookalike host is not the consent host");
   assert.equal(isExpectedConsentPage("not a url", query), false);
+});
+
+// C04-R2 (3rd review): the production extractor's structural empty marker,
+// verified by direct invocation on DOM stubs, exactly as the reviewer
+// reproduces it: the classic phrase counts only inside a VISIBLE dedicated
+// empty-state block — never the page title, hidden text, or result markup.
+function withExtractorDom({ href = boundHref, timeOrigin = 1, title = "", bodyText = "", blocks = [] }, fn) {
+  const prev = {
+    location: globalThis.location,
+    document: globalThis.document,
+    performance: globalThis.performance,
+  };
+  const url = new URL(href);
+  globalThis.location = { href: url.href, origin: url.origin, pathname: url.pathname, search: url.search };
+  globalThis.performance = { timeOrigin };
+  globalThis.document = {
+    title,
+    readyState: "complete",
+    body: { innerText: bodyText },
+    querySelector: () => null,
+    querySelectorAll: (selector) => {
+      if (selector === "#rso tr") return [];
+      if (selector.includes("#noarticles") || selector.includes("no-results")) return blocks;
+      return [];
+    },
+  };
+  try {
+    return fn();
+  } finally {
+    globalThis.location = prev.location;
+    globalThis.document = prev.document;
+    globalThis.performance = prev.performance;
+  }
+}
+
+test("C04-R2 extraction program: the empty marker is a visible structural block only", () => {
+  // The classic message inside the dedicated visible block: the only path
+  // to empty.
+  let page;
+  withExtractorDom({
+    blocks: [{ textContent: "Your search - fixture - did not match any documents.", checkVisibility: () => true }],
+  }, () => {
+    page = extractGoogleDocument();
+  });
+  assert.equal(page.hasEmptyMarker, true, "phrase inside the visible no-results block");
+  assert.equal(page.rowsTotal, 0);
+  assert.equal(classifyGoogleDocument(page, 5, "fixture").status, "empty");
+  // A no-results semantic class variant with the RU phrase; a DOM without a
+  // visibility API carries no signal and is treated as visible.
+  withExtractorDom({
+    blocks: [{ textContent: "Ваш поиск - fixture - не найдено ни одного документа." }],
+  }, () => {
+    page = extractGoogleDocument();
+  });
+  assert.equal(page.hasEmptyMarker, true, "RU phrase in a class-based block");
+  // Reviewer repro: the phrase in a div card (no table rows, no block) is
+  // arbitrary result markup, not the empty screen's marker.
+  withExtractorDom({
+    bodyText: 'A div card quotes "did not match any documents" in a changed feed.',
+  }, () => {
+    page = extractGoogleDocument();
+  });
+  assert.equal(page.hasEmptyMarker, false, "phrase in a div card is not a marker");
+  assert.equal(page.rowsTotal, 0);
+  assert.equal(classifyGoogleDocument(page, 5, "fixture").status, "markup_changed");
+  // Reviewer repro: the phrase only in the title (the container is still
+  // empty) is not a marker.
+  withExtractorDom({ title: "fixture did not match any documents - Google Search" }, () => {
+    page = extractGoogleDocument();
+  });
+  assert.equal(page.hasEmptyMarker, false, "title text is not a marker");
+  assert.equal(classifyGoogleDocument(page, 5, "fixture").status, "markup_changed");
+  // Reviewer repro: the phrase only in hidden text — script body text and a
+  // display:none block (checkVisibility false) — is not a marker.
+  withExtractorDom({
+    bodyText: "did not match any documents",
+    blocks: [{ textContent: "did not match any documents", checkVisibility: () => false }],
+  }, () => {
+    page = extractGoogleDocument();
+  });
+  assert.equal(page.hasEmptyMarker, false, "hidden text is not a marker");
+  assert.equal(classifyGoogleDocument(page, 5, "fixture").status, "markup_changed");
 });

@@ -1,13 +1,18 @@
 <!doctype html><meta charset="utf-8"><title>Fixture Google empty</title>
 <!-- Documented classic Google empty page (the long-standing no-results
-     phrasing) — the positive empty-state marker. #rso is present but empty:
-     the marker, not the container, decides. The 2026 layout live-probed
-     2026-11-18 (RU and EN) does not show this text, so on that layout a real
+     phrasing) — the positive empty-state marker. The phrase lives INSIDE
+     the dedicated visible empty-state block (#noarticles, the classic
+     no-results container): that block, not arbitrary page text, is the
+     structural sign of the empty screen (C04-R2, 3rd review). #rso is
+     present but empty. The 2026 layout live-probed 2026-11-18 (RU and EN)
+     shows neither this text nor such a block, so on that layout a real
      empty state is reported as markup_changed (honest fallback). -->
 <div id="rso" class="dURPMd"></div>
+<div id="noarticles">
 <p>Your search - fixture empty query - did not match any documents.</p>
 <p>Please try the following:</p>
 <ul>
 <li><a href="/goto?url=fixture-suggest-1">fixture suggestion one</a></li>
 <li><a href="/goto?url=fixture-suggest-2">fixture suggestion two</a></li>
 </ul>
+</div>

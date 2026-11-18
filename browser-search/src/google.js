@@ -210,29 +210,30 @@ export function extractGoogleDocument() {
     /unusual traffic|checking your browser|access denied|verify you are human/i.test(
       (document.title || "") + "\n" + bodyText.slice(0, 2000),
     );
-  // Positive empty-state sign: the documented classic Google no-results
-  // phrasing (the long-standing empty page), verified in a feature of the
-  // empty screen, not in arbitrary page text: the phrase must appear in the
-  // title or in page text OUTSIDE the result rows (#rso tr), so a snippet
-  // quoting the phrase inside a result row never marks the page empty. The
-  // classifier additionally requires rowsTotal === 0: any unrecognized row
-  // is changed markup, not an empty result set. The 2026 layout live-probed
-  // 2026-11-18 (RU and EN) does not show this text, so on that layout a real
-  // empty state degrades to markup_changed instead of a guess; a language
-  // miss never produces a false empty.
-  let nonRowText = bodyText;
-  try {
-    if (document.body) {
-      const clone = document.body.cloneNode(true);
-      clone.querySelectorAll("#rso tr").forEach((node) => node.remove());
-      nonRowText = clone.textContent || "";
+  // Positive empty-state sign, STRUCTURAL (C04-R2, 3rd review): the
+  // documented classic no-results phrasing must live INSIDE a visible
+  // dedicated empty-state block — the classic #noarticles container or a
+  // no-results semantic id/class. It is never taken from the page title,
+  // from hidden text (scripts, display:none), or from arbitrary result
+  // markup (table rows or div cards, whatever their container shape): cards
+  // and snippets quote arbitrary text and must never mark the page empty.
+  // checkVisibility() gates visibility in Chromium; a DOM without that API
+  // (offline stubs) carries no visibility signal and is treated as visible.
+  // The classifier additionally requires rowsTotal === 0. The 2026 layout
+  // live-probed 2026-11-18 (RU and EN) shows neither this text nor such a
+  // block, so a real empty on that layout degrades to markup_changed
+  // instead of a guess; a language or structure miss never produces a false
+  // empty.
+  let hasEmptyMarker = false;
+  for (const block of Array.from(document.querySelectorAll(
+    '#noarticles, [id*="no-results"], [class*="no-results"], [id*="no_results"], [class*="no_results"]',
+  ))) {
+    const visible = typeof block.checkVisibility === "function" ? block.checkVisibility() : true;
+    if (visible && /did not match any documents|не найдено ни одного документа|keine Dokumente gefunden|n'a correspondu à aucun document|no coincidía con ningún documento|non corrispondeva a nessun documento/i.test(block.textContent || "")) {
+      hasEmptyMarker = true;
+      break;
     }
-  } catch {
-    nonRowText = bodyText;
   }
-  const hasEmptyMarker = /did not match any documents|не найдено ни одного документа|keine Dokumente gefunden|n'a correspondu à aucun document|no coincidía con ningún documento|non corrispondeva a nessun documento/i.test(
-    (document.title || "") + "\n" + nonRowText.slice(0, 4000),
-  );
   return {
     href: bounded(location.href, 12000),
     timeOrigin: performance.timeOrigin,
@@ -294,11 +295,12 @@ export function classifyGoogleDocument(page, limit, query) {
       })),
     };
   }
-  // Empty requires: the positive documented no-results marker (verified
-  // outside the result rows by the extractor), zero rows of any shape —
-  // unrecognized rows mean changed markup, not an empty result set — and the
-  // search page of the original query. An empty/underloaded container or a
-  // missing container is a markup change, never a guess of "empty".
+  // Empty requires: the positive documented no-results marker (verified by
+  // the extractor inside a VISIBLE dedicated empty-state block — never the
+  // page title, hidden text, or result cards), zero rows of any shape —
+  // unrecognized rows mean changed markup, not an empty result set — and
+  // the search page of the original query. An empty/underloaded container
+  // or a missing container is a markup change, never a guess of "empty".
   if (p.hasEmptyMarker === true && (p.rowsTotal ?? 0) === 0 && boundSearchPage) {
     return { status: "empty", extractedCount: 0, results: [] };
   }

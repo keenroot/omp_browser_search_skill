@@ -277,18 +277,22 @@ await api.close({ taskId: "t_…" });
   `markup_changed`, не пустая выдача.
 - Пустая выдача: только положительный задокументированный признак —
   классическая формулировка «не найдено документов» Google
-  (EN/RU/DE/FR/ES/IT), проверенный в отдельном признаке экрана пустой
-  выдачи: в title или в тексте страницы **вне строк выдачи** `#rso tr`
-  (фраза, процитированная внутри строки-результата, не считается
-  маркером), И `rowsTotal === 0` (любая нераспознанная строка — изменённая
-  вёрстка, не пустая выдача), И страница — search-страница исходного
-  запроса. Живые пробы 2026-11-18 (RU и EN) показали: в вёрстке 2026 этот
-  текст отсутствует (`#rso` с нулём строк, только AI-блок), поэтому
-  реальный empty в этой вёрстке честно отдаётся как `markup_changed`.
-  Пустой/недогруженный контейнер `#rso`, отсутствие контейнера и строки,
-  не распознанные как карточки (`rowsTotal > 0` при нуле карточек) —
-  всегда `markup_changed`, догадка «пусто» не делается. Подтверждение —
-  после ограниченного ожидания (≤10 s).
+  (EN/RU/DE/FR/ES/IT), проверенная **внутри видимого структурного блока**
+  пустой выдачи: классический контейнер `#noarticles` или семантический
+  id/class `no-results`/`no_results` (гейт `checkVisibility()`; DOM без
+  этого API считается видимым). Title страницы, скрытый текст
+  (`<script>`, `display:none`) и карточки выдачи (строки таблицы или div,
+  при любой форме контейнера) маркером не считаются: карточки и сниппеты
+  цитируют произвольный текст. И `rowsTotal === 0` (любая нераспознанная
+  строка — изменённая вёрстка, не пустая выдача), И страница —
+  search-страница исходного запроса. Живые пробы 2026-11-18 (RU и EN)
+  показали: в вёрстке 2026 ни этот текст, ни такой блок не наблюдались
+  (`#rso` с нулём строк, только AI-блок), поэтому реальный empty в этой
+  вёрстке честно отдаётся как `markup_changed`. Пустой/недогруженный
+  контейнер `#rso`, отсутствие контейнера и строки, не распознанные как
+  карточки (`rowsTotal > 0` при нуле карточек) — всегда
+  `markup_changed`, догадка «пусто» не делается. Подтверждение — после
+  ограниченного ожидания (≤10 s).
 - Терминальные исходы `ok` и `empty` объявляются только на search-странице
   исходного запроса (https без credentials/port, хост `www.google.com` или
   `google.com`, путь `/search`, точный `q`; дополнительные параметры, напр.
@@ -347,7 +351,8 @@ await api.close({ taskId: "t_…" });
 - Один closure-free `extractGoogleDocument` — на live DOM и на fixture HTML
   (≤64 строки, title/snippet ≤300/400, href ≤2049, полный набор кнопок для
   consent-проверки, структурные сигналы: `rowsTotal`, `hasEmptyMarker`
-  (вне строк `#rso tr`), признаки challenge/consent).
+  (фраза внутри видимого `#noarticles`/no-results блока), признаки
+  challenge/consent).
   Ожидаемые статусы: challenge > consent (любая страница consent-хоста или
   consent-виджет) > ok (карточки на bound-странице) > empty (маркер +
   `rowsTotal 0` + bound-страница) > markup_changed.
@@ -357,8 +362,9 @@ await api.close({ taskId: "t_…" });
 - Проверки: тот же unit-прогон; OMP: `testing/live-google.js`,
   `runGoogleLive({browser})` — ровно один живой запрос, без автоповторов
   (при паузе возвращает `api` для явного resume). `runGoogleFixtures({browser})`
-  исполняет production DOM-программы на fixture HTML в Chromium (13 кейсов:
+  исполняет production DOM-программы на fixture HTML в Chromium (16 кейсов:
   organic/empty/unknown/rso-changed/rso-underloaded/rso-empty-quote/
+  empty-quote-divcard/empty-quote-title/empty-quote-hidden/
   organic-access-denied/challenge/consent/consent-accept-only/
   consent-ambiguous/consent-no-marker/consent-wrongpage): OMP 18.22.0
   намеренно не routует главный документ

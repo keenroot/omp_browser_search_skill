@@ -58,6 +58,9 @@ export async function runGoogleFixtures({ browser }) {
     ["rso-changed", "https://google.com/search?q=rso-changed", "rso-changed", "markup_changed"],
     ["rso-underloaded", "https://google.com/search?q=rso-underloaded", "rso-underloaded", "markup_changed"],
     ["rso-empty-quote", "https://google.com/search?q=rso-empty-quote", "rso-empty-quote", "markup_changed"],
+    ["empty-quote-divcard", "https://google.com/search?q=empty-quote-divcard", "empty-quote-divcard", "markup_changed"],
+    ["empty-quote-title", "https://google.com/search?q=empty-quote-title", "empty-quote-title", "markup_changed"],
+    ["empty-quote-hidden", "https://google.com/search?q=empty-quote-hidden", "empty-quote-hidden", "markup_changed"],
     ["organic-access-denied", "https://google.com/search?q=organic-access-denied", "organic-access-denied", "ok"],
     ["challenge", "https://google.com/search?q=challenge", "challenge", "needs_user_action"],
     ["consent", "https://consent.google.com/fixture/consent", "consent", "needs_user_action"],
@@ -115,6 +118,15 @@ export async function runGoogleFixtures({ browser }) {
       assert(page.hasEmptyMarker === false,
         "a phrase quoted inside a result row must not set the empty marker");
       assert(/rows exist but none matched/.test(outcome.error?.message ?? ""), "changed-rows message");
+    }
+    if (name === "empty-quote-divcard" || name === "empty-quote-title" || name === "empty-quote-hidden") {
+      // C04-R2 (3rd review): the classic phrase outside the dedicated
+      // empty-state block (div card / page title / hidden text) is not the
+      // empty screen's marker — never empty, even with zero rows.
+      assert(page.hasEmptyMarker === false,
+        `the phrase outside the visible structural block must not set the marker (${name})`);
+      assert(page.rowsTotal === 0, "no table rows");
+      assert(page.cards.length === 0, "no recognized cards");
     }
     if (name === "organic-access-denied") {
       assert(outcome.results.length === 1, "one organic result");
