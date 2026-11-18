@@ -29,21 +29,47 @@ export function findRejectAllLabel(buttonTexts) {
   return recognized.length === 1 ? recognized[0] : null;
 }
 
-// Fixed in-page program, no arguments: it re-confirms at the moment of the
-// action that this is still the expected consent page and that exactly one
-// recognized reject-all target exists, using the same candidate set,
-// normalization and label set as the snapshot. Clicks at most one button.
-export function clickConsentReject() {
+// Fixed in-page program. Arguments (all primitives, serialized by evaluate):
+// the operation's query and the document key captured by the snapshot
+// (href + timeOrigin). At the moment of the action it re-confirms, in this
+// order, using the same candidate set, normalization and label set as the
+// snapshot: (1) the verified document is still the current one, (2) the page
+// is still the expected consent page for the operation, (3) on a /search page
+// it is still bound to the operation's exact query, (4) the consent structure
+// is still present, (5) exactly one recognized reject-all target exists
+// across the FULL candidate set (no cap: an unverifiable set is a manual
+// pause, never a click on a partial view). Clicks at most one button.
+export function clickConsentReject(expectedQuery, snapshotHref, snapshotTimeOrigin) {
   // Closure-free: this program is serialized into the page, so the label set
   // is inlined here (the same fixed constants as GOOGLE_REJECT_ALL_LABELS).
   const norm = (value) => Array.from(String(value ?? "").trim()).join("");
   const labels = new Set(["Alle ablehnen", "Reject all"]);
+  // (1) Document identity: an in-page URL swap (e.g. pushState between the
+  // snapshot and this action) must not inherit the snapshot's approval.
+  if (location.href !== snapshotHref || performance.timeOrigin !== snapshotTimeOrigin) {
+    return { found: 0, clicked: false, reason: "document_changed" };
+  }
   const onConsentPage =
     location.origin === "https://consent.google.com" ||
     ((location.origin === "https://www.google.com" || location.origin === "https://google.com") &&
       location.pathname === "/search");
   if (!onConsentPage) {
     return { found: 0, clicked: false, reason: "wrong_page" };
+  }
+  // (3) Search binding: on a /search page the query must still be the
+  // operation's. The consent-dedicated host carries no q parameter; its
+  // binding is the host itself (verified against the operation before the
+  // click was dispatched).
+  if (location.origin !== "https://consent.google.com") {
+    let q = null;
+    try {
+      q = new URLSearchParams(location.search).get("q");
+    } catch {
+      q = null;
+    }
+    if (q !== expectedQuery) {
+      return { found: 0, clicked: false, reason: "query_mismatch" };
+    }
   }
   let hasConsentMarker = false;
   try {
@@ -56,15 +82,36 @@ export function clickConsentReject() {
   if (!hasConsentMarker) {
     return { found: 0, clicked: false, reason: "no_consent_marker" };
   }
+  // (5) Full candidate set: uniqueness is verified over every candidate
+  // element in the document, so a second recognized target beyond any cap
+  // makes the action ambiguous.
   const candidates = Array.from(
     document.querySelectorAll('button, a[role="button"], [role="button"], input[type="submit"]'),
-  ).slice(0, 16);
+  );
   const recognized = candidates.filter((el) => labels.has(norm(el.textContent || el.value)));
   if (recognized.length !== 1) {
     return { found: recognized.length, clicked: false, reason: recognized.length ? "ambiguous" : "not_found" };
   }
   recognized[0].click();
   return { found: 1, clicked: true, reason: "ok" };
+}
+
+// The search page of the operation's original query: the only page on which
+// a successful result ("ok") or a confirmed empty result may be declared.
+// https without credentials or port, the engine host (www or apex), the
+// /search path, and the exact query. Extra parameters (e.g. &sei=<token>,
+// observed live) are allowed.
+export function isBoundSearchPage(href, query) {
+  if (typeof query !== "string" || query.length === 0) return false;
+  let url;
+  try {
+    url = new URL(href);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
+  if (url.hostname !== "www.google.com" && url.hostname !== "google.com") return false;
+  return url.pathname === "/search" && url.searchParams.get("q") === query;
 }
 
 // Expected pages for the consent auto-action, checked before the click is
@@ -80,11 +127,7 @@ export function isExpectedConsentPage(href, query) {
   }
   if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
   if (url.hostname === "consent.google.com") return true;
-  return (
-    (url.hostname === "www.google.com" || url.hostname === "google.com") &&
-    url.pathname === "/search" &&
-    url.searchParams.get("q") === query
-  );
+  return isBoundSearchPage(href, query);
 }
 
 // A fixed, closure-free DOM program, used unchanged on live and fixture pages.
@@ -143,10 +186,11 @@ export function extractGoogleDocument() {
   }
   const bodyText =
     document.body && typeof document.body.innerText === "string" ? document.body.innerText : "";
+  // Full candidate set (no cap), identical to the in-page click program:
+  // reject-all uniqueness must be verifiable over every button on the page.
   const buttonTexts = Array.from(
     document.querySelectorAll('button, a[role="button"], [role="button"], input[type="submit"]'),
   )
-    .slice(0, 16)
     .map((el) => bounded((el.textContent || el.value || "").trim(), 40))
     .filter(Boolean);
   const hasRso = has("#rso");
@@ -167,12 +211,27 @@ export function extractGoogleDocument() {
       (document.title || "") + "\n" + bodyText.slice(0, 2000),
     );
   // Positive empty-state sign: the documented classic Google no-results
-  // phrasing (the long-standing empty page). The 2026 layout live-probed
+  // phrasing (the long-standing empty page), verified in a feature of the
+  // empty screen, not in arbitrary page text: the phrase must appear in the
+  // title or in page text OUTSIDE the result rows (#rso tr), so a snippet
+  // quoting the phrase inside a result row never marks the page empty. The
+  // classifier additionally requires rowsTotal === 0: any unrecognized row
+  // is changed markup, not an empty result set. The 2026 layout live-probed
   // 2026-11-18 (RU and EN) does not show this text, so on that layout a real
   // empty state degrades to markup_changed instead of a guess; a language
   // miss never produces a false empty.
+  let nonRowText = bodyText;
+  try {
+    if (document.body) {
+      const clone = document.body.cloneNode(true);
+      clone.querySelectorAll("#rso tr").forEach((node) => node.remove());
+      nonRowText = clone.textContent || "";
+    }
+  } catch {
+    nonRowText = bodyText;
+  }
   const hasEmptyMarker = /did not match any documents|не найдено ни одного документа|keine Dokumente gefunden|n'a correspondu à aucun document|no coincidía con ningún documento|non corrispondeva a nessun documento/i.test(
-    (document.title || "") + "\n" + bodyText.slice(0, 4000),
+    (document.title || "") + "\n" + nonRowText.slice(0, 4000),
   );
   return {
     href: bounded(location.href, 12000),
@@ -197,24 +256,35 @@ const CHALLENGE_INSTRUCTION =
 const CONSENT_INSTRUCTION =
   "Choose the required consent option in the visible browser tab, then call resume with the pending operationId.";
 
-export function classifyGoogleDocument(page, limit) {
+// Successful output ("ok") and confirmed empty output are restricted to the
+// search page of the operation's original query (isBoundSearchPage). A page
+// that is only suitable for consent handling — e.g. a rendered SERP on the
+// consent-dedicated host — is never accepted as a terminal search result.
+export function classifyGoogleDocument(page, limit, query) {
   const p = page !== null && typeof page === "object" ? page : {};
+  const boundSearchPage = isBoundSearchPage(p.href, query);
   if (p.onSorryPath === true || p.hasUnusualTraffic === true || p.hasChallengeWidget === true) {
     return { status: "needs_user_action", results: [], pending: {
       reason: p.onSorryPath === true ? "google_sorry_challenge" : "explicit_challenge_widget",
       instruction: CHALLENGE_INSTRUCTION,
     } };
   }
-  // The consent-dedicated host is a consent screen unless it actually
-  // renders a SERP (a layout that resolves consent inline on that host, or
-  // the fixture model of the click continuation without navigation).
-  if (p.hasConsentWidget === true || (p.consentOrigin === true && !(p.cards?.length))) {
+  // The consent-dedicated host is a consent screen on any of its pages,
+  // with or without rendered result rows: it is not the search page of the
+  // original query, so results found there are not a terminal outcome.
+  if (p.hasConsentWidget === true || p.consentOrigin === true) {
     return { status: "needs_user_action", results: [], pending: {
       reason: "explicit_consent_widget",
       instruction: CONSENT_INSTRUCTION,
     } };
   }
   if (p.cards?.length) {
+    if (!boundSearchPage) {
+      return { status: "markup_changed", results: [], error: {
+        code: "markup_changed",
+        message: "Google result cards were found, but the page is not the search page of the original query",
+      } };
+    }
     return { status: "ok", extractedCount: p.cards.length,
       results: p.cards.slice(0, limit).map((card, index) => ({
         title: normalizeDisplayText(card.title, LIMITS.titleMaxChars).text,
@@ -224,11 +294,12 @@ export function classifyGoogleDocument(page, limit) {
       })),
     };
   }
-  // Empty requires the positive documented no-results marker on a page with
-  // no recognized organic card. An empty/underloaded container, a missing
-  // container, or rows whose shape is not the expected one are a markup
-  // change, never a guess of "empty".
-  if (p.hasEmptyMarker === true) {
+  // Empty requires: the positive documented no-results marker (verified
+  // outside the result rows by the extractor), zero rows of any shape —
+  // unrecognized rows mean changed markup, not an empty result set — and the
+  // search page of the original query. An empty/underloaded container or a
+  // missing container is a markup change, never a guess of "empty".
+  if (p.hasEmptyMarker === true && (p.rowsTotal ?? 0) === 0 && boundSearchPage) {
     return { status: "empty", extractedCount: 0, results: [] };
   }
   return { status: "markup_changed", results: [], error: {
@@ -265,7 +336,11 @@ export function createGoogleAdapter() {
       Number.isFinite(ctx.deadlineAtMs) ? ctx.deadlineAtMs : Infinity);
     const remaining = () => Math.max(0, deadline - Date.now());
     let keep = false;
-    let consentClicked = false;
+    // Monotonic across the whole operation: the flag is initialized from
+    // the persisted pendingState and, once set, every subsequent pause
+    // carries it forward, so a resume after a performed auto-click can
+    // only re-read state, never re-click.
+    let consentClicked = resume && ctx.state?.consentClicked === true;
     try {
       if (remaining() < 1000) return failure("budget_exhausted");
       let record;
@@ -288,9 +363,6 @@ export function createGoogleAdapter() {
       // the engine host and the search query still have to belong to this
       // operation. Never submit or re-click on resume.
       const query = resume ? ctx.state?.query : ctx.query;
-      // A consent auto-click already performed for this operation (recorded
-      // in pendingState) means resume re-reads state only, never re-clicks.
-      const alreadyAutoClicked = resume && ctx.state?.consentClicked === true;
       while (true) {
         if (remaining() < 1) return failure("timeout");
         const page = await deadlineCall(
@@ -298,29 +370,35 @@ export function createGoogleAdapter() {
           Math.min(10000, remaining()),
         );
         const documentKey = `${page.href}|${page.timeOrigin}`;
-        const outcome = classifyGoogleDocument(page, limit);
+        const outcome = classifyGoogleDocument(page, limit, query);
         if (outcome.status === "needs_user_action") {
           const isConsent = outcome.pending.reason === "explicit_consent_widget";
           // Before dispatching the auto-click: the page must still be the
           // expected one for this operation (its search URL or the consent
           // host) and the snapshot must carry exactly one recognized
-          // reject-all target. The in-page program re-confirms the page,
-          // the consent marker and the unique target at the moment of the
-          // action. Any miss is a manual pause, never a click.
-          if (isConsent && !consentClicked && !alreadyAutoClicked) {
+          // reject-all target across its full candidate set. The in-page
+          // program re-confirms the document identity, the page, the search
+          // binding, the consent marker and the unique target at the moment
+          // of the action. Any miss is a manual pause, never a click.
+          if (isConsent && !consentClicked) {
             const label = findRejectAllLabel(page.buttonTexts);
             if (label && isExpectedConsentPage(page.href, query)) {
               let clicked = false;
               try {
                 const result = await deadlineCall(
-                  ctx.browser.tab(record.name).evaluate(clickConsentReject),
+                  ctx.browser.tab(record.name).evaluate(
+                    clickConsentReject, query, page.href, page.timeOrigin,
+                  ),
                   Math.min(10000, remaining()),
                 );
                 clicked = result && result.clicked === true;
-              } catch (cause) {
-                // A successful reject click usually navigates away and
-                // destroys the evaluation context.
-                clicked = /context|navigat|destroyed/i.test(String(cause?.message ?? cause));
+              } catch {
+                // The click call ended without a result: either the click
+                // executed and destroyed the evaluation context, or it failed
+                // for an unknown reason. Both are indeterminate — record the
+                // click as performed so the same operation can never
+                // auto-retry, and let the loop re-read the page state.
+                clicked = true;
               }
               if (clicked) {
                 consentClicked = true;
@@ -332,18 +410,11 @@ export function createGoogleAdapter() {
           keep = true;
           return { ...outcome, pendingState: { slot, documentKey, limit, query, consentClicked } };
         }
-        let url;
-        try {
-          url = new URL(page.href);
-        } catch {
-          return failure("page_changed");
-        }
-        const isSearchPage =
-          url.origin === "https://www.google.com" && url.pathname === "/search" &&
-          url.searchParams.get("q") === query;
         // The wait window can cover an in-flight consent redirect: the
-        // consent host is an expected page for this operation as well.
-        if (!isSearchPage && !isExpectedConsentPage(page.href, query)) {
+        // consent host is an expected page for this operation as well. A
+        // terminal outcome is only reached on the search page of the
+        // original query (apex or www); anything else is a page change.
+        if (!isBoundSearchPage(page.href, query) && !isExpectedConsentPage(page.href, query)) {
           return failure("page_changed");
         }
         if (outcome.status === "ok") return outcome;

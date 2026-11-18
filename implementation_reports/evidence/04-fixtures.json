@@ -1,110 +1,158 @@
 {
-  "contract": "04-google",
-  "check": "G01/G02/G03/G04/G05 fixtures (re-run after C04-R1..R4 fixes)",
-  "method": "browser-level: production DOM programs (extractGoogleDocument, classifyGoogleDocument, clickConsentReject) from browser-search/src/google.js executed in managed Chromium (Chrome for Testing 150.0.7871.24, headless) on fixture HTML served at routable fixture URLs; no Google search response received. Consent fixtures are served on https://consent.google.com/fixture/<name> — an expected consent page class for the production in-page page-binding check (consent-dedicated host, any path); the negative consent-wrongpage case serves the same consent body on a non-search path of www.google.com.",
-  "ompRouteGuard": {
-    "fact": "OMP 18.22.0 tab.route refuses to fulfill the main document for https://www.google.com/search?q=<non-empty>: the registration is accepted and listed by tab.routes(), but the document is never fulfilled. Scope pinned empirically: google.com/search?q=a (no www) routed; www.google.com/search?x=1 routed; www.google.com/search?q= (empty) routed; www.google.com/search2?q=a routed; www.google.com/search?q=a and ?q=a&hl=ru not routed. No CDP Fetch session (secondary or default) observes that main-document request. No fixture delivery mechanism exists for the production SERP URL; adapter-level navigation/URL-check/wait are covered by unit tests and the live run instead.",
-    "evidence": "tab.routes() listed the exact pattern while the real Google page loaded; one-character URL variants routed normally"
-  },
-  "fixtureProvenance": "fixture DOM models the live layout observed 2026-11-18 (rso table rows, AI/suggestion div chains, ad labels, consent buttons, sorry-page widgets); /goto tokens in hrefs are synthetic; consent fixture models consent->SERP by template clone without navigation; empty fixture uses the documented classic no-results phrasing as the positive empty marker (the 2026 RU/EN layout live-probed 2026-11-18 does not show this text and degrades to markup_changed)",
+  "date": "2026-11-18",
+  "commit": "uncommitted round-3 fixes on top of badd2c1 (C04-R1/R2 2nd review)",
+  "method": "browser-level fixture run in real managed Chromium 150.0.7871.24 (headless): production DOM programs (extractGoogleDocument, classifyGoogleDocument with the operation query, clickConsentReject with query + snapshot document key) on fixture HTML. SERP cases served at the bound search URL https://google.com/search?q=<case> (apex host — routable; the OMP 18.22.0 anti-spoofing guard locks only www.google.com/search?q=<non-empty>, probe 2026-11-18). Consent cases served at consent.google.com/fixture/<name> (expected consent page class). The post-reject continuation of the consent case is MODELED as a navigation to the bound search URL served with the post-consent SERP body, because the fixture button does not navigate. No Google search response is received; /goto tokens are synthetic.",
+  "guardProbe": "https://google.com/search?q=apexprobe1 routed and fulfilled (title APEX_PROBE_MARKER visible); https://www.google.com/search?q=<non-empty> not routed (round-1 probe, unchanged)",
   "emptyProbe": {
-    "method": "diagnostic probes (not ordinary production searches): a meaningless query on the live endpoint, headless, RU default and hl=en, 2026-11-18",
-    "observation": "#rso present, 0 tr rows, only a single AI-overview div child; no classic no-results phrase in the body (EN 'did not match any documents' absent, RU 'не найдено ни одного документа' absent, 'please try the following' absent); body text ~750-820 chars total"
+    "date": "2026-11-18",
+    "method": "diagnostic probes with a meaningless query, headless",
+    "ru": {
+      "rsoPresent": true,
+      "rows": 0,
+      "rsoChildren": [
+        "DIV.MjjYud (AI overview)"
+      ],
+      "bodyChars": 815,
+      "classicPhrases": false,
+      "suggestions": false
+    },
+    "en": {
+      "rsoPresent": true,
+      "rows": 0,
+      "bodyChars": 752,
+      "classicPhrases": false
+    },
+    "conclusion": "the 2026 layout (RU and EN) does not show the documented classic no-results phrasing, so a real empty state on that layout degrades to markup_changed (no confirmed positive sign); the classic marker remains the positive empty sign for layouts that carry it"
   },
-  "result": {
+  "results": {
+    "note": "browser-level fixture: production DOM programs + classifier in real Chromium; SERP cases at the bound search URL (apex host, routable; www is guard-locked); adapter-level navigation/URL-check covered by unit tests and the live run",
     "organic": {
       "engineStatus": "ok",
       "count": 3,
-      "urlStatuses": ["unresolved", "direct", "decoded"]
+      "href": "https://google.com/search?q=organic",
+      "query": "organic",
+      "urlStatuses": [
+        "unresolved",
+        "direct",
+        "decoded"
+      ]
     },
     "empty": {
       "engineStatus": "empty",
       "count": 0,
-      "hasEmptyMarker": true,
-      "rowsTotal": 0
+      "href": "https://google.com/search?q=empty",
+      "query": "empty"
     },
     "unknown": {
       "engineStatus": "markup_changed",
-      "count": 0
+      "count": 0,
+      "href": "https://google.com/search?q=unknown",
+      "query": "unknown"
     },
     "rso-changed": {
       "engineStatus": "markup_changed",
       "count": 0,
-      "rowsTotal": 1,
-      "cards": 0,
-      "hasEmptyMarker": false,
-      "message": "Google result rows exist but none matched the expected card structure"
+      "href": "https://google.com/search?q=rso-changed",
+      "query": "rso-changed"
     },
     "rso-underloaded": {
       "engineStatus": "markup_changed",
       "count": 0,
-      "hasRso": true,
-      "rowsTotal": 0,
-      "hasEmptyMarker": false
+      "href": "https://google.com/search?q=rso-underloaded",
+      "query": "rso-underloaded"
+    },
+    "rso-empty-quote": {
+      "engineStatus": "markup_changed",
+      "count": 0,
+      "href": "https://google.com/search?q=rso-empty-quote",
+      "query": "rso-empty-quote"
     },
     "organic-access-denied": {
       "engineStatus": "ok",
       "count": 1,
-      "hasUnusualTraffic": false,
-      "note": "organic title/snippet contain the challenge heuristic phrase; on a SERP the text heuristic does not fire (C04-R3)"
+      "href": "https://google.com/search?q=organic-access-denied",
+      "query": "organic-access-denied"
+    },
+    "challenge": {
+      "engineStatus": "needs_user_action",
+      "count": 0,
+      "href": "https://google.com/search?q=challenge",
+      "query": "challenge",
+      "reason": "explicit_challenge_widget",
+      "instruction": true
     },
     "consent": {
       "engineStatus": "needs_user_action",
       "count": 0,
+      "href": "https://consent.google.com/fixture/consent",
+      "query": "consent",
       "rejectLabel": "Reject all",
       "afterConsent": {
-        "status": "ok",
-        "count": 1,
-        "click": { "found": 1, "clicked": true, "reason": "ok" }
+        "sameDocument": {
+          "status": "needs_user_action",
+          "reason": "explicit_consent_widget"
+        },
+        "afterNavigation": {
+          "status": "ok",
+          "count": 1,
+          "href": "https://google.com/search?q=consent"
+        },
+        "click": {
+          "found": 1,
+          "clicked": true,
+          "reason": "ok"
+        }
       }
     },
     "consent-accept-only": {
       "engineStatus": "needs_user_action",
       "count": 0,
+      "href": "https://consent.google.com/fixture/consent-accept-only",
+      "query": "consent-accept-only",
       "rejectLabel": null,
-      "clickRefused": { "found": 0, "clicked": false, "reason": "not_found" }
+      "clickRefused": {
+        "found": 0,
+        "clicked": false,
+        "reason": "not_found"
+      }
     },
     "consent-ambiguous": {
       "engineStatus": "needs_user_action",
       "count": 0,
+      "href": "https://consent.google.com/fixture/consent-ambiguous",
+      "query": "consent-ambiguous",
       "rejectLabel": null,
-      "clickRefused": { "found": 2, "clicked": false, "reason": "ambiguous" },
-      "note": "two different recognized reject-all labels, each once: no click (C04-R1)"
+      "clickRefused": {
+        "found": 2,
+        "clicked": false,
+        "reason": "ambiguous"
+      }
     },
     "consent-no-marker": {
       "engineStatus": "needs_user_action",
       "count": 0,
+      "href": "https://consent.google.com/fixture/consent-no-marker",
+      "query": "consent-no-marker",
       "rejectLabel": "Reject all",
-      "clickRefused": { "found": 0, "clicked": false, "reason": "no_consent_marker" },
-      "note": "snapshot carries a recognized label but the in-page program re-verifies the consent structure at the moment of the action and refuses (C04-R1)"
+      "clickRefused": {
+        "found": 0,
+        "clicked": false,
+        "reason": "no_consent_marker"
+      }
     },
     "consent-wrongpage": {
       "engineStatus": "needs_user_action",
       "count": 0,
+      "href": "https://www.google.com/fixture/consent-wrongpage",
+      "query": "consent-wrongpage",
       "rejectLabel": "Reject all",
-      "clickRefused": { "found": 0, "clicked": false, "reason": "wrong_page" },
-      "note": "consent body served on a non-search, non-consent path: the in-page page binding refuses the click (C04-R1)"
-    },
-    "challenge": {
-      "engineStatus": "needs_user_action",
-      "count": 0,
-      "reason": "explicit_challenge_widget",
-      "instruction": true,
-      "hasUnusualTraffic": true
+      "clickRefused": {
+        "found": 0,
+        "clicked": false,
+        "reason": "wrong_page"
+      }
     },
     "cleanup": true
   },
-  "assertions": {
-    "organic": "3 results; Unicode title intact; snippet boundaries (present/absent/present); /goto token unresolved with bounded diagnosticHref; direct href kept with query and fragment; /url?q= single-decoded; extractedCount 3 before limit; ranks 1-3",
-    "empty": "documented classic no-results marker fires on a page with an empty #rso container; status empty",
-    "rso-changed": "#rso with rows whose heading is no longer h3: rows exist yet none is recognized -> markup_changed, never empty (C04-R2)",
-    "rso-underloaded": "#rso present without rows and without a confirmed empty marker -> markup_changed (C04-R2)",
-    "organic-access-denied": "organic result titled/snippeted with the heuristic phrase classifies ok and the extractor keeps hasUnusualTraffic false on a SERP (C04-R3); the same heuristic still fires on the non-SERP challenge page",
-    "consent": "consent page yields zero results (not a SERP); unambiguous 'Reject all' clicked exactly once via the production in-page program (which re-confirms page, consent marker and unique target); after the click the same document classifies ok with the SERP result; 'Accept all' never clicked",
-    "consent-accept-only": "no reject-all label found; no click attempted (not_found); paused for a manual action",
-    "consent-ambiguous": "two recognized reject-all targets -> no click (ambiguous); paused for a manual action (C04-R1)",
-    "consent-no-marker": "recognized label in the snapshot but no consent structure -> in-page refusal (no_consent_marker) (C04-R1)",
-    "consent-wrongpage": "consent body on an unexpected page -> in-page refusal (wrong_page) (C04-R1)",
-    "challenge": "paused for a manual action with an explicit instruction; reason explicit_challenge_widget (fixture served off the /sorry path)"
-  }
+  "assertions": "all per-case assertions passed (see harness testing/live-google.js): organic ok/3 [unresolved,direct,decoded]; empty via documented marker with 0 rows; unknown/rso-changed/rso-underloaded/rso-empty-quote -> markup_changed; rso-empty-quote: rowsTotal 1, cards 0, hasEmptyMarker false (phrase quoted inside a result row); organic-access-denied ok/1 hasUnusualTraffic false; challenge -> needs_user_action explicit_challenge_widget hasUnusualTraffic true; consent -> one production click {found:1,clicked:true,reason:ok}, same-document re-read stays needs_user_action (consent origin is never a terminal result), modeled navigation to the bound search page -> ok/1; accept-only not_found; ambiguous found 2; no-marker no_consent_marker; wrongpage wrong_page; cleanup true"
 }

@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>Fixture Google rso empty quote</title>
+<!-- C04-R2 combined regression: one result row of changed markup (no h3)
+     whose text QUOTES the classic empty phrasing. The quoted phrase lives
+     inside a result row, so the extractor must not count it as the empty
+     screen's marker, and the classifier must not return empty while rows
+     exist: the expected outcome is markup_changed. -->
+<div id="rso" class="dURPMd"><table><tbody>
+<tr class="mslg"><td>
+<p>A result snippet quotes "did not match any documents" in a changed card.</p>
+</td></tr>
+</tbody></table></div>

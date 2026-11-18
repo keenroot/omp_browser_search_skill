@@ -6,6 +6,8 @@ import {
   classifyGoogleDocument,
   findRejectAllLabel,
   isExpectedConsentPage,
+  isBoundSearchPage,
+  clickConsentReject,
 } from "../src/google.js";
 import { resolveGoogleHref } from "../src/google-url.js";
 import { createDuckDuckGoAdapter } from "../src/duckduckgo.js";
@@ -143,40 +145,60 @@ test("G03 unresolved href never becomes the article URL and direct is not declar
   await facade.close({ taskId: result.taskId });
 });
 
+const boundHref = "https://www.google.com/search?q=fixture";
+
 test("G04 empty, challenge, changed DOM and consent classify to different outcomes", () => {
-  // Empty requires the positive documented marker; a bare empty container or
-  // unrecognized rows are markup_changed, never a guess (C04-R2).
-  assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true }, 5).status, "empty");
-  assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true, hasRso: true, rowsTotal: 0 }, 5).status, "empty");
-  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, rowsTotal: 0 }, 5).status, "markup_changed");
-  assert.equal(classifyGoogleDocument({ cards: [], hasRso: false }, 5).status, "markup_changed");
-  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, rowsTotal: 2 }, 5).status, "markup_changed");
-  const changedRows = classifyGoogleDocument({ cards: [], hasRso: true, rowsTotal: 1 }, 5);
+  // Empty requires the positive documented marker (verified outside the
+  // result rows by the extractor), zero rows of any shape, and the search
+  // page of the original query (C04-R2).
+  assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true, rowsTotal: 0, href: boundHref }, 5, "fixture").status, "empty");
+  assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true, href: boundHref }, 5, "fixture").status, "empty");
+  // C04-R2 combined: the marker phrase plus unrecognized rows is changed
+  // markup, never an empty result set.
+  assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true, hasRso: true, rowsTotal: 1, href: boundHref }, 5, "fixture").status, "markup_changed");
+  // C04-R2: the marker on a page that is not the bound search page is not empty.
+  assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true, rowsTotal: 0,
+    href: "https://www.google.com/fixture/empty" }, 5, "fixture").status, "markup_changed");
+  // A bare empty container or a missing container is markup_changed.
+  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, rowsTotal: 0, href: boundHref }, 5, "fixture").status, "markup_changed");
+  assert.equal(classifyGoogleDocument({ cards: [], hasRso: false, href: boundHref }, 5, "fixture").status, "markup_changed");
+  const changedRows = classifyGoogleDocument({ cards: [], hasRso: true, rowsTotal: 2, href: boundHref }, 5, "fixture");
   assert.match(changedRows.error?.message ?? "", /rows exist but none matched/);
+  const oneChangedRow = classifyGoogleDocument({ cards: [], hasRso: true, rowsTotal: 1, href: boundHref }, 5, "fixture");
+  assert.match(oneChangedRow.error?.message ?? "", /rows exist but none matched/);
   // Recognized cards win over the marker text (a result quoting the phrase).
-  assert.equal(classifyGoogleDocument({ cards, hasEmptyMarker: true }, 2).status, "ok");
-  assert.equal(classifyGoogleDocument({ cards, hasRso: true }, 2).status, "ok");
-  assert.equal(classifyGoogleDocument({ cards, hasRso: true }, 2).extractedCount, 3);
-  const sorry = classifyGoogleDocument({ cards: [], hasRso: true, onSorryPath: true }, 5);
+  assert.equal(classifyGoogleDocument({ cards, hasEmptyMarker: true, href: boundHref }, 2, "fixture").status, "ok");
+  // C04-R1: cards on a page that is not the bound search page are never a
+  // terminal search result.
+  const unboundCards = classifyGoogleDocument({ cards, href: "https://www.google.com/fixture/organic" }, 2, "fixture");
+  assert.equal(unboundCards.status, "markup_changed");
+  assert.match(unboundCards.error?.message ?? "", /not the search page of the original query/);
+  // The apex host of the bound search page is accepted; extra parameters
+  // (e.g. &sei=<token>, observed live) do not break the binding.
+  assert.equal(classifyGoogleDocument({ cards, href: "https://google.com/search?q=fixture&sei=fixture-token" }, 2, "fixture").status, "ok");
+  assert.equal(classifyGoogleDocument({ cards, hasRso: true, href: boundHref }, 2, "fixture").extractedCount, 3);
+  const sorry = classifyGoogleDocument({ cards: [], hasRso: true, onSorryPath: true, href: boundHref }, 5, "fixture");
   assert.equal(sorry.status, "needs_user_action");
   assert.equal(sorry.pending.reason, "google_sorry_challenge");
-  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, hasChallengeWidget: true }, 5).pending.reason,
+  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, hasChallengeWidget: true, href: boundHref }, 5, "fixture").pending.reason,
     "explicit_challenge_widget");
-  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, hasUnusualTraffic: true }, 5).status,
+  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, hasUnusualTraffic: true, href: boundHref }, 5, "fixture").status,
     "needs_user_action");
-  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, hasConsentWidget: true }, 5).pending.reason,
-    "explicit_consent_widget");
-  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, consentOrigin: true }, 5).pending.reason,
+  assert.equal(classifyGoogleDocument({ cards: [], hasRso: true, hasConsentWidget: true, href: boundHref }, 5, "fixture").pending.reason,
     "explicit_consent_widget");
   // A challenge always wins over a consent on the same page.
-  assert.equal(classifyGoogleDocument({ hasChallengeWidget: true, hasConsentWidget: true }, 5).pending.reason,
+  assert.equal(classifyGoogleDocument({ hasChallengeWidget: true, hasConsentWidget: true, href: boundHref }, 5, "fixture").pending.reason,
     "explicit_challenge_widget");
-  // The consent page itself is never classified as a SERP.
-  assert.equal(classifyGoogleDocument({ cards: [], hasConsentWidget: true }, 5).results.length, 0);
-  // A rendered SERP on the consent host is the continuation, not a consent
-  // screen (inline-resolution layout / fixture model).
-  assert.equal(classifyGoogleDocument({ cards, consentOrigin: true }, 3).status, "ok");
-  assert.equal(classifyGoogleDocument({ cards: [], consentOrigin: true }, 3).pending.reason,
+  // The consent page itself is never classified as a SERP, and the
+  // consent-dedicated host is a consent screen on ANY of its pages — with
+  // or without rendered result rows (C04-R1): results found there are not
+  // a terminal search outcome.
+  assert.equal(classifyGoogleDocument({ cards: [], hasConsentWidget: true, href: boundHref }, 5, "fixture").results.length, 0);
+  assert.equal(classifyGoogleDocument({ cards, consentOrigin: true,
+    href: "https://consent.google.com/fixture/consent" }, 3, "fixture").status, "needs_user_action");
+  assert.equal(classifyGoogleDocument({ cards, consentOrigin: true,
+    href: "https://consent.google.com/fixture/consent" }, 3, "fixture").pending.reason, "explicit_consent_widget");
+  assert.equal(classifyGoogleDocument({ cards: [], consentOrigin: true, href: "https://consent.google.com/x" }, 3, "fixture").pending.reason,
     "explicit_consent_widget");
 });
 
@@ -199,9 +221,9 @@ test("G04 a stage budget shorter than the wait window ends in timeout with clean
     assert.equal(task.browser.tabs.size, 0, "owned tab was not cleaned up");
   }
   // The empty/changed-DOM distinction itself is positive, not time-based.
-  assert.equal(classifyGoogleDocument({ hasEmptyMarker: true, cards: [] }, 5).status, "empty");
-  assert.equal(classifyGoogleDocument({ hasRso: true, cards: [], rowsTotal: 0 }, 5).status, "markup_changed");
-  assert.equal(classifyGoogleDocument({ hasRso: false, cards: [] }, 5).status, "markup_changed");
+  assert.equal(classifyGoogleDocument({ hasEmptyMarker: true, cards: [], rowsTotal: 0, href: boundHref }, 5, "fixture").status, "empty");
+  assert.equal(classifyGoogleDocument({ hasRso: true, cards: [], rowsTotal: 0, href: boundHref }, 5, "fixture").status, "markup_changed");
+  assert.equal(classifyGoogleDocument({ hasRso: false, cards: [], href: boundHref }, 5, "fixture").status, "markup_changed");
 });
 
 test("G01 consent: unambiguous reject-all clicked once, then SERP; accept-only pauses without any click", async () => {
@@ -348,10 +370,135 @@ test("C04-R1 a consent persisting after the click pauses and resume never re-cli
   const again = await facade.resume({ taskId: first.taskId, operationId: first.operationId });
   assert.equal(again.status, "needs_user_action");
   assert.equal(again.pending.reason, "explicit_consent_widget");
-  assert.equal(clickCount, 1, "resume after a performed auto-click must not re-click");
+  assert.equal(clickCount, 1, "first resume after a performed auto-click must not re-click");
+  assert.equal((await browser.tabs()).length, 1, "re-pause keeps the tab for the user");
+  // C04-R1 (2nd review): the flag must be monotonic — the FIRST resume's
+  // re-pause carries it forward, so a SECOND resume still must not re-click.
+  const third = await facade.resume({ taskId: again.taskId, operationId: again.operationId });
+  assert.equal(third.status, "needs_user_action");
+  assert.equal(third.pending.reason, "explicit_consent_widget");
+  assert.equal(clickCount, 1, "second resume must not re-click either (monotonic flag)");
   assert.equal((await browser.tabs()).length, 1, "re-pause keeps the tab for the user");
   await facade.close({ taskId: first.taskId });
   assert.equal((await browser.tabs()).length, 0);
+});
+
+// C04-R1 (2nd review): the production in-page click program verified by
+// direct invocation on DOM stubs, exactly as the reviewer reproduces it.
+function withDomPage({ href, timeOrigin = 1, buttons = [], consentMarker = true }, fn) {
+  const prev = {
+    location: globalThis.location,
+    document: globalThis.document,
+    performance: globalThis.performance,
+  };
+  const url = new URL(href);
+  const clicked = [];
+  globalThis.location = { href: url.href, origin: url.origin, pathname: url.pathname, search: url.search };
+  globalThis.performance = { timeOrigin };
+  globalThis.document = {
+    querySelector: () => (consentMarker ? { tagName: "DIALOG" } : null),
+    querySelectorAll: () => buttons.map((text) => ({ textContent: text, click: () => clicked.push(text) })),
+  };
+  try {
+    return fn(clicked);
+  } finally {
+    globalThis.location = prev.location;
+    globalThis.document = prev.document;
+    globalThis.performance = prev.performance;
+  }
+}
+
+test("C04-R1 click program: document identity, search binding and the full candidate set", () => {
+  // The verified document is still current and bound: exactly one target, click.
+  let result;
+  withDomPage({ href: "https://www.google.com/search?q=fixture", timeOrigin: 7,
+    buttons: ["Reject all", "Accept all"] }, (clicked) => {
+    result = clickConsentReject("fixture", "https://www.google.com/search?q=fixture", 7);
+    assert.deepEqual(clicked, ["Reject all"]);
+  });
+  assert.deepEqual(result, { found: 1, clicked: true, reason: "ok" });
+  // An in-page URL swap between the snapshot and the action is not the
+  // verified document: no click (covers /search?q=original -> ?q=current).
+  withDomPage({ href: "https://www.google.com/search?q=current", timeOrigin: 7,
+    buttons: ["Reject all"] }, (clicked) => {
+    result = clickConsentReject("original", "https://www.google.com/search?q=original", 7);
+    assert.deepEqual(clicked, []);
+  });
+  assert.equal(result.reason, "document_changed");
+  // Same document, but the operation's query differs from the page's q:
+  // the search binding fails at the moment of the action.
+  withDomPage({ href: "https://www.google.com/search?q=current", timeOrigin: 7,
+    buttons: ["Reject all"] }, (clicked) => {
+    result = clickConsentReject("original", "https://www.google.com/search?q=current", 7);
+    assert.deepEqual(clicked, []);
+  });
+  assert.equal(result.reason, "query_mismatch");
+  // A different timeOrigin is a different document even with the same href.
+  withDomPage({ href: "https://www.google.com/search?q=fixture", timeOrigin: 8,
+    buttons: ["Reject all"] }, (clicked) => {
+    result = clickConsentReject("fixture", "https://www.google.com/search?q=fixture", 7);
+    assert.deepEqual(clicked, []);
+  });
+  assert.equal(result.reason, "document_changed");
+  // The consent-dedicated host carries no q parameter; the host is the
+  // binding and the click proceeds.
+  withDomPage({ href: "https://consent.google.com/consent/x", timeOrigin: 3,
+    buttons: ["Alle ablehnen", "Alle akzeptieren"] }, (clicked) => {
+    result = clickConsentReject("fixture", "https://consent.google.com/consent/x", 3);
+    assert.deepEqual(clicked, ["Alle ablehnen"]);
+  });
+  assert.deepEqual(result, { found: 1, clicked: true, reason: "ok" });
+  // The reviewer's repro: two recognized targets at positions 1 and 17.
+  // The old 16-element cap saw only the first and clicked; the FULL set is
+  // verified, so the action is ambiguous and is not clicked.
+  const farButtons = ["Reject all", ...Array.from({ length: 15 }, (_, i) => `Button ${i + 2}`), "Alle ablehnen"];
+  assert.equal(farButtons.length, 17);
+  withDomPage({ href: "https://www.google.com/search?q=fixture", timeOrigin: 7,
+    buttons: farButtons }, (clicked) => {
+    result = clickConsentReject("fixture", "https://www.google.com/search?q=fixture", 7);
+    assert.deepEqual(clicked, []);
+  });
+  assert.equal(result.reason, "ambiguous");
+  assert.equal(result.found, 2);
+  // Duplicated label anywhere in the full set: ambiguous.
+  withDomPage({ href: "https://www.google.com/search?q=fixture", timeOrigin: 7,
+    buttons: ["Reject all", "Settings", "Reject all"] }, (clicked) => {
+    result = clickConsentReject("fixture", "https://www.google.com/search?q=fixture", 7);
+    assert.deepEqual(clicked, []);
+  });
+  assert.equal(result.reason, "ambiguous");
+  // Non-consent page and missing consent structure are refused.
+  withDomPage({ href: "https://www.google.com/preferences", timeOrigin: 7,
+    buttons: ["Reject all"] }, (clicked) => {
+    result = clickConsentReject("fixture", "https://www.google.com/preferences", 7);
+    assert.deepEqual(clicked, []);
+  });
+  assert.equal(result.reason, "wrong_page");
+  withDomPage({ href: "https://www.google.com/search?q=fixture", timeOrigin: 7,
+    buttons: ["Reject all"], consentMarker: false }, (clicked) => {
+    result = clickConsentReject("fixture", "https://www.google.com/search?q=fixture", 7);
+    assert.deepEqual(clicked, []);
+  });
+  assert.equal(result.reason, "no_consent_marker");
+});
+
+test("C04-R1 bound search page binding rules", () => {
+  assert.equal(isBoundSearchPage("https://www.google.com/search?q=fixture", "fixture"), true);
+  assert.equal(isBoundSearchPage("https://google.com/search?q=fixture&sei=fixture-token", "fixture"), true,
+    "apex host and extra parameters are allowed");
+  assert.equal(isBoundSearchPage("https://www.google.com/search?q=other", "fixture"), false, "another query");
+  assert.equal(isBoundSearchPage("https://www.google.com/search", "fixture"), false, "missing q");
+  assert.equal(isBoundSearchPage("https://www.google.com/preferences", "fixture"), false, "other path");
+  assert.equal(isBoundSearchPage("https://consent.google.com/search?q=fixture", "fixture"), false,
+    "the consent host is not the search page of the query");
+  assert.equal(isBoundSearchPage("http://www.google.com/search?q=fixture", "fixture"), false, "http");
+  assert.equal(isBoundSearchPage("https://user:pass@www.google.com/search?q=fixture", "fixture"), false,
+    "credentials");
+  assert.equal(isBoundSearchPage("https://www.google.com:8443/search?q=fixture", "fixture"), false, "port");
+  assert.equal(isBoundSearchPage("https://google.com.evil.org/search?q=fixture", "fixture"), false,
+    "lookalike host");
+  assert.equal(isBoundSearchPage("not a url", "fixture"), false);
+  assert.equal(isBoundSearchPage("https://www.google.com/search?q=fixture", ""), false, "empty query");
 });
 
 test("C04-R1 two different reject-all labels are ambiguous and are not clicked", async () => {
