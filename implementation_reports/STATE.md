@@ -1,14 +1,14 @@
 # STATE — OMP browser-search
 
-Обновлено: 2026-11-18. Выполнен назначенный CONTRACT_04 (IMPLEMENTER); ожидает независимого REVIEWER. Контракт 05 не начат.
+Обновлено: 2026-11-18. Повторная работа по CONTRACT_04 требуется по итогам независимого ревью. Контракт 05 не начат.
 
 ## Текущий результат
 
-- 04: **PASS IMPLEMENTER** (ожидает ревью). Отчёт: `implementation_reports/04-google.md`. Один обычный live-поиск Google (RU, «Python documentation», fingerprint len 20 / sum 2076) через production-путь — `ok`: extracted 5 / returned 3, все органические href — непрозрачные `/goto?url=CAES…` (unresolved, `url:null`); CAPTCHA/consent в production-прогоне не появилось.
+- 04: **CHANGES_REQUIRED REVIEWER** по `7645cbe4b3929baee9be7456eb111e4fac8e4e86`. C04-R1–R4 открыты. Ревью — `implementation_reports/04-review.md`. Свидетельства IMPLEMENTER подтверждают live-поиск через production-путь с 5 извлечёнными и 3 возвращёнными непрозрачными `/goto`-ссылками. Независимый live-прогон — NOT_RUN.
 - Google-фикстуры (organic/empty/unknown/consent/consent-accept-only/challenge) исполнены в реальном Chromium **browser-level**: production DOM-программы + классификатор на fixture HTML. Адаптер-level fixture-прогон невозможен: OMP 18.22.0 намеренно не routует главный документ `www.google.com/search?q=<непустой>` (anti-spoofing guard: регистрация видна в `tab.routes()`, документ не подаётся; CDP Fetch document-request не видит). Граница guard'а и отличия от DDG-механики зафиксированы в отчёте и `04-fixtures.json`.
 - Unit: **74/74 PASS** (65 прежних core/facade/DDG + 9 Google: decoder 17 unresolved-случаев, consent click-once, challenge pause/resume, bounded wait, both-режим DDG→Google с merge/provenance). Лог: `implementation_reports/evidence/04-tests.txt`.
 - Sвидетельства: `implementation_reports/evidence/04-live.json` (live), `04-fixtures.json` (Chromium-fixture, не live Google), `04-tests.txt`. Запросы/токены не публикуются (fingerprint и префикс+длина).
-- Следующий шаг: независимый REVIEWER по 04 (см. `implementation_contracts/README.md`), затем назначение CONTRACT_05. Контракт 05 автоматически не начат.
+- Следующий шаг — исправление C04-R1–R4 и повторное ревью 04. Контракт 05 зависит от принятия 04.
 
 ## Принятые зависимости
 
