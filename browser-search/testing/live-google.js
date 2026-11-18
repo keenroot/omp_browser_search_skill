@@ -61,6 +61,8 @@ export async function runGoogleFixtures({ browser }) {
     ["empty-quote-divcard", "https://google.com/search?q=empty-quote-divcard", "empty-quote-divcard", "markup_changed"],
     ["empty-quote-title", "https://google.com/search?q=empty-quote-title", "empty-quote-title", "markup_changed"],
     ["empty-quote-hidden", "https://google.com/search?q=empty-quote-hidden", "empty-quote-hidden", "markup_changed"],
+    ["empty-hidden-inside", "https://google.com/search?q=empty-hidden-inside", "empty-hidden-inside", "markup_changed"],
+    ["empty-shown-inside", "https://google.com/search?q=empty-shown-inside", "empty-shown-inside", "empty"],
     ["organic-access-denied", "https://google.com/search?q=organic-access-denied", "organic-access-denied", "ok"],
     ["challenge", "https://google.com/search?q=challenge", "challenge", "needs_user_action"],
     ["consent", "https://consent.google.com/fixture/consent", "consent", "needs_user_action"],
@@ -119,14 +121,22 @@ export async function runGoogleFixtures({ browser }) {
         "a phrase quoted inside a result row must not set the empty marker");
       assert(/rows exist but none matched/.test(outcome.error?.message ?? ""), "changed-rows message");
     }
-    if (name === "empty-quote-divcard" || name === "empty-quote-title" || name === "empty-quote-hidden") {
-      // C04-R2 (3rd review): the classic phrase outside the dedicated
-      // empty-state block (div card / page title / hidden text) is not the
-      // empty screen's marker — never empty, even with zero rows.
+    if (name === "empty-quote-divcard" || name === "empty-quote-title" || name === "empty-quote-hidden" ||
+        name === "empty-hidden-inside") {
+      // C04-R2 (3rd+4th reviews): the classic phrase outside VISIBLE text of
+      // the dedicated empty-state block (div card / page title / hidden text
+      // / hidden descendant inside a visible block) is not the empty
+      // screen's marker — never empty, even with zero rows.
       assert(page.hasEmptyMarker === false,
-        `the phrase outside the visible structural block must not set the marker (${name})`);
+        `the phrase outside visible block text must not set the marker (${name})`);
       assert(page.rowsTotal === 0, "no table rows");
       assert(page.cards.length === 0, "no recognized cards");
+    }
+    if (name === "empty-shown-inside") {
+      // C04-R2 (4th review) contrast: the same message after display is
+      // visible text inside the dedicated block — the marker must fire.
+      assert(page.hasEmptyMarker === true, "visible message inside the block must set the marker");
+      assert(page.rowsTotal === 0, "empty container: no rows");
     }
     if (name === "organic-access-denied") {
       assert(outcome.results.length === 1, "one organic result");

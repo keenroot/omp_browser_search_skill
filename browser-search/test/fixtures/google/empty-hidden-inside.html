@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>Fixture Google empty hidden inside</title>
+<!-- C04-R2 (4th review): the #noarticles block itself is VISIBLE
+     (checkVisibility() true), but the classic phrase lives ONLY in a
+     display:none descendant; the visible message is "Loading search
+     results…". Container visibility does not prove message visibility:
+     expected hasEmptyMarker false, markup_changed, never empty, with an
+     empty #rso. Contrast: empty-shown-inside.html is the same message after
+     display (no display:none) and is the positive empty case. -->
+<div id="rso" class="dURPMd"></div>
+<div id="noarticles">
+<p>Loading search results…</p>
+<p style="display:none">Your search - fixture hidden-inside query - did not match any documents.</p>
+</div>

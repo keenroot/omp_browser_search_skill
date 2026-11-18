@@ -210,26 +210,56 @@ export function extractGoogleDocument() {
     /unusual traffic|checking your browser|access denied|verify you are human/i.test(
       (document.title || "") + "\n" + bodyText.slice(0, 2000),
     );
-  // Positive empty-state sign, STRUCTURAL (C04-R2, 3rd review): the
-  // documented classic no-results phrasing must live INSIDE a visible
-  // dedicated empty-state block — the classic #noarticles container or a
-  // no-results semantic id/class. It is never taken from the page title,
-  // from hidden text (scripts, display:none), or from arbitrary result
-  // markup (table rows or div cards, whatever their container shape): cards
-  // and snippets quote arbitrary text and must never mark the page empty.
-  // checkVisibility() gates visibility in Chromium; a DOM without that API
-  // (offline stubs) carries no visibility signal and is treated as visible.
-  // The classifier additionally requires rowsTotal === 0. The 2026 layout
-  // live-probed 2026-11-18 (RU and EN) shows neither this text nor such a
-  // block, so a real empty on that layout degrades to markup_changed
+  // Positive empty-state sign, STRUCTURAL (C04-R2, 3rd+4th reviews): the
+  // documented classic no-results phrasing must be VISIBLE text INSIDE a
+  // visible dedicated empty-state block — the classic #noarticles container
+  // or a no-results semantic id/class. Container visibility does not prove
+  // message visibility: a hidden descendant (display:none) inside a visible
+  // block is not a marker. Visible text: Chromium's innerText (rendered
+  // text, display:none descendants excluded); a DOM without innerText falls
+  // back to a subtree walk that keeps only elements passing checkVisibility()
+  // (no signal = visible); a DOM with neither signal uses textContent (no
+  // visibility information, treated as visible). The phrase is never taken
+  // from the page title, hidden text (scripts, display:none), or arbitrary
+  // result markup (table rows or div cards, whatever their container shape):
+  // cards and snippets quote arbitrary text and must never mark the page
+  // empty. The classifier additionally requires rowsTotal === 0. The 2026
+  // layout live-probed 2026-11-18 (RU and EN) shows neither this text nor
+  // such a block, so a real empty on that layout degrades to markup_changed
   // instead of a guess; a language or structure miss never produces a false
   // empty.
+  const EMPTY_BLOCK_SELECTOR =
+    '#noarticles, [id*="no-results"], [class*="no-results"], [id*="no_results"], [class*="no_results"]';
+  const EMPTY_PHRASE =
+    /did not match any documents|не найдено ни одного документа|keine Dokumente gefunden|n'a correspondu à aucun document|no coincidía con ningún documento|non corrispondeva a nessun documento/i;
+  function collectVisibleText(el, out) {
+    const children = el.childNodes;
+    for (let i = 0; children && i < children.length; i += 1) {
+      const child = children[i];
+      if (!child) continue;
+      if (child.nodeType === 3) { // text node
+        const t = (child.nodeValue || "").trim();
+        if (t) out.push(t);
+      } else if (child.nodeType === 1) { // element node
+        const visible = typeof child.checkVisibility === "function" ? child.checkVisibility() : true;
+        if (visible) collectVisibleText(child, out);
+      }
+    }
+  }
+  function blockVisibleText(block) {
+    if (typeof block.innerText === "string") return block.innerText;
+    if (block.childNodes && block.childNodes.length > 0) {
+      const parts = [];
+      collectVisibleText(block, parts);
+      return parts.join(" ");
+    }
+    return block.textContent || "";
+  }
   let hasEmptyMarker = false;
-  for (const block of Array.from(document.querySelectorAll(
-    '#noarticles, [id*="no-results"], [class*="no-results"], [id*="no_results"], [class*="no_results"]',
-  ))) {
+  for (const block of Array.from(document.querySelectorAll(EMPTY_BLOCK_SELECTOR))) {
     const visible = typeof block.checkVisibility === "function" ? block.checkVisibility() : true;
-    if (visible && /did not match any documents|не найдено ни одного документа|keine Dokumente gefunden|n'a correspondu à aucun document|no coincidía con ningún documento|non corrispondeva a nessun documento/i.test(block.textContent || "")) {
+    if (!visible) continue;
+    if (EMPTY_PHRASE.test(blockVisibleText(block).replace(/\s+/g, " "))) {
       hasEmptyMarker = true;
       break;
     }

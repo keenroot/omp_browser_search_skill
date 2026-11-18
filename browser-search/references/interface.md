@@ -277,13 +277,17 @@ await api.close({ taskId: "t_…" });
   `markup_changed`, не пустая выдача.
 - Пустая выдача: только положительный задокументированный признак —
   классическая формулировка «не найдено документов» Google
-  (EN/RU/DE/FR/ES/IT), проверенная **внутри видимого структурного блока**
-  пустой выдачи: классический контейнер `#noarticles` или семантический
-  id/class `no-results`/`no_results` (гейт `checkVisibility()`; DOM без
-  этого API считается видимым). Title страницы, скрытый текст
-  (`<script>`, `display:none`) и карточки выдачи (строки таблицы или div,
-  при любой форме контейнера) маркером не считаются: карточки и сниппеты
-  цитируют произвольный текст. И `rowsTotal === 0` (любая нераспознанная
+  (EN/RU/DE/FR/ES/IT), проверенная **как видимый текст внутри видимого
+  структурного блока** пустой выдачи: классический контейнер `#noarticles`
+  или семантический id/class `no-results`/`no_results` (оболочка гатится
+  `checkVisibility()`; видимый текст — Chromium `innerText`, фолбэк —
+  обход поддерева по `checkVisibility()`, далее `textContent`, если
+  сигналов нет; DOM без этих API считается видимым). Видимость оболочки не
+  подтверждает видимость сообщения: скрытый потомок (`display:none`)
+  внутри видимого блока маркером не считается, как и title страницы,
+  скрытый текст (`<script>`) и карточки выдачи (строки таблицы или div,
+  при любой форме контейнера): карточки и сниппеты цитируют произвольный
+  текст. И `rowsTotal === 0` (любая нераспознанная
   строка — изменённая вёрстка, не пустая выдача), И страница —
   search-страница исходного запроса. Живые пробы 2026-11-18 (RU и EN)
   показали: в вёрстке 2026 ни этот текст, ни такой блок не наблюдались
@@ -351,7 +355,7 @@ await api.close({ taskId: "t_…" });
 - Один closure-free `extractGoogleDocument` — на live DOM и на fixture HTML
   (≤64 строки, title/snippet ≤300/400, href ≤2049, полный набор кнопок для
   consent-проверки, структурные сигналы: `rowsTotal`, `hasEmptyMarker`
-  (фраза внутри видимого `#noarticles`/no-results блока), признаки
+  (фраза как видимый текст внутри `#noarticles`/no-results блока), признаки
   challenge/consent).
   Ожидаемые статусы: challenge > consent (любая страница consent-хоста или
   consent-виджет) > ok (карточки на bound-странице) > empty (маркер +
@@ -362,9 +366,10 @@ await api.close({ taskId: "t_…" });
 - Проверки: тот же unit-прогон; OMP: `testing/live-google.js`,
   `runGoogleLive({browser})` — ровно один живой запрос, без автоповторов
   (при паузе возвращает `api` для явного resume). `runGoogleFixtures({browser})`
-  исполняет production DOM-программы на fixture HTML в Chromium (16 кейсов:
+  исполняет production DOM-программы на fixture HTML в Chromium (18 кейсов:
   organic/empty/unknown/rso-changed/rso-underloaded/rso-empty-quote/
   empty-quote-divcard/empty-quote-title/empty-quote-hidden/
+  empty-hidden-inside/empty-shown-inside/
   organic-access-denied/challenge/consent/consent-accept-only/
   consent-ambiguous/consent-no-marker/consent-wrongpage): OMP 18.22.0
   намеренно не routует главный документ

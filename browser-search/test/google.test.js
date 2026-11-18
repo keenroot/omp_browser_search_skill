@@ -593,10 +593,12 @@ test("C04-R1 expected-consent-page binding rules", () => {
   assert.equal(isExpectedConsentPage("not a url", query), false);
 });
 
-// C04-R2 (3rd review): the production extractor's structural empty marker,
-// verified by direct invocation on DOM stubs, exactly as the reviewer
-// reproduces it: the classic phrase counts only inside a VISIBLE dedicated
-// empty-state block — never the page title, hidden text, or result markup.
+// C04-R2 (3rd+4th reviews): the production extractor's structural empty
+// marker, verified by direct invocation on DOM stubs, exactly as the
+// reviewer reproduces it: the classic phrase counts only as VISIBLE text
+// inside a visible dedicated empty-state block — never the page title,
+// hidden text (including a hidden descendant inside a visible block), or
+// result markup.
 function withExtractorDom({ href = boundHref, timeOrigin = 1, title = "", bodyText = "", blocks = [] }, fn) {
   const prev = {
     location: globalThis.location,
@@ -626,18 +628,86 @@ function withExtractorDom({ href = boundHref, timeOrigin = 1, title = "", bodyTe
   }
 }
 
-test("C04-R2 extraction program: the empty marker is a visible structural block only", () => {
-  // The classic message inside the dedicated visible block: the only path
-  // to empty.
+test("C04-R2 extraction program: the empty marker is visible text in a visible structural block only", () => {
+  // The classic message as VISIBLE text inside the dedicated visible block
+  // (Chromium: innerText reflects rendered text): the only path to empty.
   let page;
   withExtractorDom({
-    blocks: [{ textContent: "Your search - fixture - did not match any documents.", checkVisibility: () => true }],
+    blocks: [{
+      innerText: "Your search - fixture - did not match any documents.",
+      textContent: "Your search - fixture - did not match any documents.",
+      checkVisibility: () => true,
+    }],
   }, () => {
     page = extractGoogleDocument();
   });
   assert.equal(page.hasEmptyMarker, true, "phrase inside the visible no-results block");
   assert.equal(page.rowsTotal, 0);
   assert.equal(classifyGoogleDocument(page, 5, "fixture").status, "empty");
+  // 4th review repro: the block is visible (checkVisibility true), but the
+  // phrase lives only in a display:none descendant — innerText carries the
+  // visible message only, textContent carries both. The marker must NOT fire.
+  withExtractorDom({
+    blocks: [{
+      innerText: "Loading search results…",
+      textContent: "Loading search results… Your search - fixture - did not match any documents.",
+      checkVisibility: () => true,
+    }],
+  }, () => {
+    page = extractGoogleDocument();
+  });
+  assert.equal(page.hasEmptyMarker, false, "hidden descendant inside a visible block is not a marker");
+  assert.equal(page.rowsTotal, 0);
+  assert.equal(classifyGoogleDocument(page, 5, "fixture").status, "markup_changed");
+  // 4th review contrast: the same message after display (innerText carries
+  // it now) is the marker again.
+  withExtractorDom({
+    blocks: [{
+      innerText: "Loading search results… Your search - fixture - did not match any documents.",
+      textContent: "Loading search results… Your search - fixture - did not match any documents.",
+      checkVisibility: () => true,
+    }],
+  }, () => {
+    page = extractGoogleDocument();
+  });
+  assert.equal(page.hasEmptyMarker, true, "the same message after display is the marker");
+  assert.equal(classifyGoogleDocument(page, 5, "fixture").status, "empty");
+  // Walk fallback (a DOM without innerText but with per-element
+  // checkVisibility): visible child elements contribute their text.
+  withExtractorDom({
+    blocks: [{
+      checkVisibility: () => true,
+      childNodes: [
+        { nodeType: 3, nodeValue: "Loading search results… " },
+        {
+          nodeType: 1,
+          checkVisibility: () => true,
+          childNodes: [{ nodeType: 3, nodeValue: "Your search - fixture - did not match any documents." }],
+        },
+      ],
+    }],
+  }, () => {
+    page = extractGoogleDocument();
+  });
+  assert.equal(page.hasEmptyMarker, true, "visible descendant text via the walk fallback");
+  // Walk fallback: a hidden descendant (checkVisibility false) is skipped.
+  withExtractorDom({
+    blocks: [{
+      checkVisibility: () => true,
+      childNodes: [
+        { nodeType: 3, nodeValue: "Loading search results… " },
+        {
+          nodeType: 1,
+          checkVisibility: () => false,
+          childNodes: [{ nodeType: 3, nodeValue: "Your search - fixture - did not match any documents." }],
+        },
+      ],
+    }],
+  }, () => {
+    page = extractGoogleDocument();
+  });
+  assert.equal(page.hasEmptyMarker, false, "hidden descendant skipped by the walk fallback");
+  assert.equal(classifyGoogleDocument(page, 5, "fixture").status, "markup_changed");
   // A no-results semantic class variant with the RU phrase; a DOM without a
   // visibility API carries no signal and is treated as visible.
   withExtractorDom({
