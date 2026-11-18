@@ -1,0 +1,60 @@
+{
+  "contract": "04-google",
+  "check": "G01/G04/G05 fixtures",
+  "method": "browser-level: production DOM programs (extractGoogleDocument, classifyGoogleDocument, clickConsentReject) from browser-search/src/google.js executed in managed Chromium (Chrome for Testing 150.0.7871.24, headless) on fixture HTML served at routable fixture URLs (https://www.google.com/fixture/<name>); no Google search response received",
+  "ompRouteGuard": {
+    "fact": "OMP 18.22.0 tab.route refuses to fulfill the main document for https://www.google.com/search?q=<non-empty>: the registration is accepted and listed by tab.routes(), but the document is never fulfilled. Scope pinned empirically: google.com/search?q=a (no www) routed; www.google.com/search?x=1 routed; www.google.com/search?q= (empty) routed; www.google.com/search2?q=a routed; www.google.com/search?q=a and ?q=a&hl=ru not routed. No CDP Fetch session (secondary or default) observes that main-document request. No fixture delivery mechanism exists for the production SERP URL; adapter-level navigation/URL-check/wait are covered by unit tests and the live run instead.",
+    "evidence": "tab.routes() listed the exact pattern while the real Google page loaded; one-character URL variants routed normally"
+  },
+  "fixtureProvenance": "fixture DOM models the live layout observed 2026-11-18 (rso table rows, AI/suggestion div chains, ad labels, consent buttons, sorry-page widgets); /goto tokens in hrefs are synthetic; consent fixture models consent->SERP by template clone without navigation",
+  "result": {
+    "organic": {
+      "engineStatus": "ok",
+      "count": 3,
+      "urlStatuses": [
+        "unresolved",
+        "direct",
+        "decoded"
+      ]
+    },
+    "empty": {
+      "engineStatus": "empty",
+      "count": 0
+    },
+    "unknown": {
+      "engineStatus": "markup_changed",
+      "count": 0
+    },
+    "consent": {
+      "engineStatus": "needs_user_action",
+      "count": 0,
+      "rejectLabel": "Reject all",
+      "afterConsent": {
+        "status": "ok",
+        "count": 1,
+        "click": {
+          "found": 1,
+          "clicked": true
+        }
+      }
+    },
+    "consent-accept-only": {
+      "engineStatus": "needs_user_action",
+      "count": 0,
+      "rejectLabel": null
+    },
+    "challenge": {
+      "engineStatus": "needs_user_action",
+      "count": 0,
+      "reason": "explicit_challenge_widget",
+      "instruction": true
+    },
+    "cleanup": true
+  },
+  "assertions": {
+    "organic": "3 results; Unicode title intact; snippet boundaries (present/absent/present); /goto token unresolved with bounded diagnosticHref; direct href kept with query and fragment; /url?q= single-decoded; extractedCount 3 before limit; ranks 1-3",
+    "consent": "consent page yields zero results (not a SERP); unambiguous 'Reject all' clicked exactly once via the production program; after the click the same tab classifies ok with the SERP result; 'Accept all' never clicked",
+    "consent-accept-only": "no reject-all label found; no click attempted; paused for a manual action",
+    "challenge": "paused for a manual action with an explicit instruction; reason explicit_challenge_widget (fixture served off the /sorry path)"
+  }
+}

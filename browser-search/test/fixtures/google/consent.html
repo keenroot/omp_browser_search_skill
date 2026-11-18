@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>Fixture Google consent</title>
+<!-- Consent screen served on the search URL. The SERP rows exist only inside
+     a template (not part of the document) and are revealed by the reject-all
+     button, modelling the consent -> SERP continuation without a navigation.
+     "Accept all" must never be clicked by the adapter. -->
+<div id="consent-root" role="dialog" aria-label="consent fixture">
+<form action="/consent">
+<button type="button" id="rejectall">Reject all</button>
+<button type="submit" id="acceptall">Accept all</button>
+</form>
+</div>
+<template id="serp-template">
+<div id="rso" class="dURPMd"><table><tbody>
+<tr class="mslg dmenKe"><td class="cIkxbf"><div class="dUH2Zd"><div class="usJj9c"><div>
+<h3 role="heading"><a href="/goto?url=fixture-consent-token">Consent SERP result</a></h3>
+<div>Snippet after consent</div>
+</div></div></div></td></tr>
+</tbody></table></div>
+</template>
+<script>
+document.getElementById("rejectall").addEventListener("click", function () {
+  var root = document.getElementById("consent-root");
+  if (root) root.remove();
+  var tpl = document.getElementById("serp-template");
+  if (tpl) document.body.appendChild(tpl.content.cloneNode(true));
+});
+</script>

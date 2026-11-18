@@ -1,0 +1,22 @@
+{
+  "contract": "04-google",
+  "check": "G00",
+  "method": "single ordinary live production search through the installed adapter path (createFacade + createGoogleAdapter + createBrowserAdapter, headed managed Chromium, engineMode google test config source, no shipped config touched); exactly one search, no re-trigger",
+  "queryFingerprint": { "len": 20, "sum": 2076, "note": "query published as fingerprint only, per COMMON rule 8" },
+  "requestedUrl": "https://www.google.com/search?q=Python%20documentation",
+  "finalUrl": "not captured in this run; the same query observed live the same day (diagnostic, RU region) landed on https://www.google.com/search?q=Python%20documentation&sei=<opaque token>; no consent redirect on the new IP",
+  "result": {
+    "status": "ok",
+    "elapsedMs": 2281,
+    "engines": [{ "engine": "google", "status": "ok", "extractedCount": 5, "returnedCount": 3, "durationMs": 2280 }],
+    "results": [
+      { "rank": 1, "title": "Руководство", "url": null, "urlStatus": "unresolved", "diagnosticHref": "/goto?url=CAESbQHE... (opaque token, total length 227)", "sourceId": "s_c9f01d..." },
+      { "rank": 2, "title": "The Python Tutorial", "url": null, "urlStatus": "unresolved", "diagnosticHref": "/goto?url=CAESagHE... (opaque token, total length 223)", "sourceId": "s_cd3833..." },
+      { "rank": 3, "title": "Standard Library", "url": null, "urlStatus": "unresolved", "diagnosticHref": "/goto?url=CAESaQHE... (opaque token, total length 222)", "sourceId": "s_3fb124..." }
+    ]
+  },
+  "manualInvolvement": "none: no CAPTCHA, no consent screen on the changed IP (first attempt of the contract, on the old VPN IP, hit the /sorry CAPTCHA; the user changed the country/IP and the production run passed without intervention)",
+  "gotoObservation": "all live organic hrefs are relative /goto?url=<opaque CAES... token, ~220-230 chars>; no plaintext destination URL anywhere on the page; the token is never decoded; destination resolution happens by navigation only in the read stage (CONTRACT_05)",
+  "cleanup": "owned tab released by the facade; no managed tabs left open after the run",
+  "injection": "malicious-query handling verified by unit tests (query roundtrips through URLSearchParams; globalThis.__c04_injected stays undefined); the live query was a clean technical query"
+}

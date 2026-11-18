@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>Fixture Google search</title>
+<!-- AI answer block (live shape: div chain inside #rso, h3 wrapped in an
+     anchor with a /goto token). Not a result table row: must be excluded. -->
+<div id="rso" class="dURPMd">
+<div class="MjjYud"><div class="k7vlx"><div class="kbSIic"><div class="Ww4FFb vt6azd">
+<a href="/goto?url=fixture-ai-token"><span class="V9tjod"><h3 role="heading">AI overview answer</h3></span></a>
+</div></div></div></div>
+<table><tbody>
+<tr class="mslg dmenKe"><td class="cIkxbf"><div class="om4jw iRPzcb"></div><div class="dUH2Zd"><div class="usJj9c"><div class="uil1Hd"><div>
+<h3 role="heading" class="D33W6b"><a class="l DHZ0Bd" href="/goto?url=fixture-goto-token-1">First &amp; Unicode Я 😀</a></h3>
+<div class="zz3gNc">Only first snippet</div><br>
+</div></div></div></div></td></tr>
+<tr class="mslg c9EJob"><td class="cIkxbf"><div class="om4jw iRPzcb"></div><div class="dUH2Zd"><div class="usJj9c"><div class="uil1Hd"><div>
+<h3 role="heading"><a href="https://example.org/one?q=1#part">Second direct</a></h3>
+</div></div></div></div></td></tr>
+<tr class="mslg c9EJob"><td class="cIkxbf"><div class="om4jw iRPzcb"></div><div class="dUH2Zd"><div class="usJj9c"><div class="uil1Hd"><div>
+<h3 role="heading"><a href="/url?q=https%3A%2F%2Fexample.net%2Ftwo%3Fx%3D1%23f">Third decoded</a></h3>
+<div>Only third snippet</div>
+</div></div></div></div></td></tr>
+<!-- Ad row: explicit ad label, must be excluded. -->
+<tr class="mslg"><td class="cIkxbf"><div class="dUH2Zd"><div><span>Реклама</span><div><h3><a href="https://ads.example/">Ad result</a></h3><div>Ad snippet</div></div></div></div></td></tr>
+<!-- Structural row without a heading: ignored. -->
+<tr><td></td></tr>
+</tbody></table>
+<!-- Related/suggestion block (live shape: h3 inside an anchor with a /goto
+     token, div chain, not a table row). Must be excluded. -->
+<div class="MjjYud"><div class="kb0PBd A9Y9g" data-snc="1"><h3><a href="/goto?url=fixture-related-token">Related suggestion</a></h3></div></div>
+</div>

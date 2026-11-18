@@ -1,9 +1,9 @@
-# browser-search — интерфейс (CONTRACT_01–03)
+# browser-search — интерфейс (CONTRACT_01–04)
 
 Доменный API проекта. Схема зафиксирована (`schemaVersion: 1`); браузерные и
-поисковые адаптеры подключаются контрактами 02–06. На этапе 03 bootstrap
-подключает DuckDuckGo. Google и reader ещё отсутствуют. При поставляемом
-`engineMode:"both"` успешный DDG даёт `partial`, Google — `not_attempted`.
+поисковые адаптеры подключаются контрактами 02–06. На этапе 04 bootstrap
+подключает DuckDuckGo и Google; reader отсутствует. При поставляемом
+`engineMode:"both"` успешные оба движка дают `ok`, успех одного — `partial`.
 `read` пока возвращает `adapter_unavailable`.
 
 ## Загрузка
@@ -11,7 +11,7 @@
 ```js
 // OMP JS Eval, reset:true в свежей сессии:
 %load <install-dir>/browser-search/bootstrap.js
-// -> {"ok":true,"lib":"03.0","schemaVersion":1,
+// -> {"ok":true,"lib":"04.0","schemaVersion":1,
 //     "capabilities":["core","browser"],...}
 
 const api = globalThis.__ompBrowserSearch;
@@ -211,8 +211,8 @@ await api.close({ taskId: "t_…" });
 //      releasedSources: 1, releasedSnapshots: 0, releasedCursors: 0 } }
 ```
 
-На этапе 03 шаг 1 работает с DuckDuckGo (в режиме `both` итог `partial`
-до появления Google). Шаг 2 пока возвращает `adapter_unavailable`.
+На этапе 04 шаг 1 работает с DuckDuckGo и Google. Шаг 2 пока возвращает
+`adapter_unavailable`.
 `capabilities:["core","browser"]` описывает инфраструктуру; установленный
 движок указан в bootstrap `note`. Полный skill ещё не собирался.
 
@@ -258,6 +258,62 @@ await api.close({ taskId: "t_…" });
   routes, не live DDG). `ddgFacade(browser)` задаёт тестовый snapshot конфига
   `duckduckgo`, не записывает конфиг на диск. `checkObservedRu` переиспользует
   только вкладку, созданную диагностической RU-навигацией этого прогона.
+
+## Google (этап 04)
+
+- `src/google.js`: `createGoogleAdapter()` → `{engine:"google",search(ctx),
+  resume(ctx)}` по той же границе, что и DDG. Bootstrap регистрирует его
+  вторым; порядок движков в `both` фиксирован: DuckDuckGo, затем Google.
+- Единственный интерфейс — `https://www.google.com/search?q=…`, query через
+  `URL.searchParams.set`, allowlist
+  `["google.com","www.google.com","consent.google.com"]`. Поиск не открывает
+  источники. Live 2026-11-18: финальный URL мог нести `&sei=<token>`
+  (непрозрачный сессионный токен).
+- Live 2026-11-18: органика — строки таблицы `#rso tr`, карточка
+  `h3[role=heading] > a[href]`, snippet — первый следующий sibling h3 с
+  текстом без ссылок. AI-ответ, related/suggestion-блоки, карусели и карты —
+  div-цепочки вне строк таблицы и не собираются. Классы (`mslg`, `dUH2Zd`…)
+  хешированные и ротирующиеся; селекторы — наблюдаемые, при смене вёрстки —
+  `markup_changed`, не пустая выдача.
+- Пустая выдача (live-наблюдение 2026-11-18, RU): валидный SERP с `#rso` и
+  нулём органических строк (AI/suggestion-блоки без классического
+  «не найдено ни одного документа»). Подтверждается после ограниченного
+  ожидания (≤10 s); строки без ссылки `h3 a[href]` — `markup_changed`,
+  а не empty.
+- `src/google-url.js`: live-органика 2026 — относительные
+  `/goto?url=<непрозрачный CAES… токен>`: токен никогда не декодируется,
+  результат `url:null`, `urlStatus:"unresolved"`, `diagnosticHref` ≤500.
+  Документированная классическая обёртка `/url?q=…` (один `q`, один
+  decode, `assessUrl`, без credentials, результат на host-е google.com
+  отклоняется) даёт `decoded`; прямые внешние HTTP(S) — `direct`.
+  Прочие href на google.com и всё недостоверное — `unresolved`.
+  Разрешение назначения по навигации — только в reader (этап 05).
+- Consent: страница согласия не выдаётся за SERP (0 результатов,
+  `needs_user_action`, `reason:"explicit_consent_widget"`). Единственный
+  автодействие — один клик однозначно найденного «отклонить всё»
+  (ровный trimmed текст ровно один раз; наборы
+  `["Alle ablehnen","Reject all"]` — DE наблюдалось в 00, EN документирован);
+  «Accept all» никогда не кликается; неоднозначность — ручная пауза.
+  Live-consent в RU-прогоне не появлялось — fixture-верификация.
+- CAPTCHA/unusual traffic (live `/sorry/index`, `form#captcha-form`,
+  reCAPTCHA) → общий `needs_user_action` (lifecycle, не терминальный
+  `blocked`): `reason` `google_sorry_challenge` (путь `/sorry`) или
+  `explicit_challenge_widget`. Resume перечитывает страницу, не повторяет
+  submit; без явного продолжения — пауза до TTL.
+- Один closure-free `extractGoogleDocument` — на live DOM и на fixture HTML
+  (≤64 строки, title/snippet ≤300/400, href ≤2049). Ожидаемые статусы:
+  challenge > consent > ok > empty > markup_changed.
+- Навигация ≤30 s; DOM-ожидание ≤10 s с интервалом 250 ms, отдельное
+  чтение ≤10 s; все ограничены остатком stage deadline. Терминальные исходы
+  закрывают slot; ручная пауза сохраняет вкладку.
+- Проверки: тот же unit-прогон; OMP: `testing/live-google.js`,
+  `runGoogleLive({browser})` — ровно один живой запрос, без автоповторов
+  (при паузе возвращает `api` для явного resume). `runGoogleFixtures({browser})`
+  исполняет production DOM-программы на fixture HTML в Chromium: OMP 18.22.0
+  намеренно не routует главный документ `www.google.com/search?q=<непустой>`
+  (anti-spoofing guard: регистрация принимается и видна в `tab.routes()`,
+  документ не подаётся), поэтому fixture-прогон — browser-level, а
+  адаптер-level навигация/проверка URL покрываются unit-тестами и live-прогоном.
 
 ## Лимиты (окончательные)
 
