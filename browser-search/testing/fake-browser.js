@@ -41,6 +41,15 @@ export function createFakeBrowser(options = {}) {
     requestsHang: false,
     requestsHangFrom: 1,
     hungRequestsResolve: null,
+    // clearRequests preparation simulation (CONTRACT_05 review C05-R4,
+    // round 3): delay the preparation or make it never answer (it can then
+    // only end by the navigation deadline).
+    clearRequestsDelayMs: 0,
+    clearRequestsHang: false,
+    // Worker-side timeout values passed to run() (per call), so tests can
+    // assert the transition is bounded by the remaining budget. Entries:
+    // { timeout, kind: "goto" | "close" | "list" }.
+    runTimeouts: [],
     runs: 0,
   };
   const calls = {
@@ -102,6 +111,12 @@ export function createFakeBrowser(options = {}) {
       },
       async clearRequests() {
         calls.clearRequests += 1;
+        if (state.clearRequestsHang) {
+          return new Promise(() => {});
+        }
+        if (state.clearRequestsDelayMs > 0) {
+          await sleep(state.clearRequestsDelayMs);
+        }
         state.requests = [];
       },
       async evaluate() {
@@ -119,6 +134,14 @@ export function createFakeBrowser(options = {}) {
         calls.run += 1;
         state.runs += 1;
         const args = runOptions && Array.isArray(runOptions.args) ? runOptions.args : null;
+        if (runOptions && typeof runOptions.timeout === "number") {
+          const kind = args && args.length > 0 && typeof args[0] === "string"
+            ? "close"
+            : args && args.length > 0 && args[0] && typeof args[0] === "object" && args[0].url
+              ? "goto"
+              : "list";
+          state.runTimeouts.push({ timeout: runOptions.timeout, kind });
+        }
         if (args && args.length > 0 && typeof args[0] === "string") {
           const targetId = args[0];
           state.closedTargets.push(targetId);

@@ -399,6 +399,74 @@ test("B04 a hung first request-log read inside navigate is a finite timeout and 
   assert.equal(task.browser.tabs.size, 0, "the owned tab is closed");
 });
 
+// CONTRACT_05 review C05-R4 (round 3): journal preparation that spends the
+// whole budget — resolving exactly at the deadline or timing out there —
+// must stop the transition before any goto, without a fallback read.
+test("B04 journal preparation finishing exactly at the deadline stops the transition before any goto (C05-R4 round 3)", async () => {
+  const fake = createFakeBrowser();
+  const adapter = adapterFor(fake);
+  const task = makeTask();
+  fake.state.clearRequestsDelayMs = 1100; // resolves at the deadline (timers never fire early)
+  const started = Date.now();
+  const result = await openExample(adapter, task, { timeoutMs: 1100 });
+  const elapsed = Date.now() - started;
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "timeout");
+  assert.equal(result.timeout, true);
+  assert.ok(elapsed >= 1100, `preparation runs to the deadline: ${elapsed}ms`);
+  assert.ok(elapsed < 4000, `finite outcome: ${elapsed}ms`);
+  assert.equal(fake.calls.goto, 0, "no goto was launched");
+  assert.equal(fake.state.runTimeouts.filter((entry) => entry.kind === "goto").length, 0, "no goto transition was started");
+  assert.equal(task.browser.tabs.size, 0, "the owned tab is released");
+});
+
+test("B04 a clearRequests timeout at the deadline stops the transition without fallback or goto (C05-R4 round 3)", async () => {
+  const fake = createFakeBrowser();
+  const adapter = adapterFor(fake);
+  const task = makeTask();
+  fake.state.clearRequestsHang = true; // can only end by the navigation deadline
+  const started = Date.now();
+  const result = await openExample(adapter, task, { timeoutMs: 1100 });
+  const elapsed = Date.now() - started;
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "timeout");
+  assert.equal(result.timeout, true);
+  assert.ok(elapsed >= 1100 && elapsed < 4000, `bounded by the deadline: ${elapsed}ms`);
+  assert.equal(fake.calls.requests, 0, "the fallback read is not attempted at the deadline");
+  assert.equal(fake.calls.goto, 0, "no goto was launched");
+  assert.equal(fake.state.runTimeouts.filter((entry) => entry.kind === "goto").length, 0, "no goto transition was started");
+  assert.equal(task.browser.tabs.size, 0, "the owned tab is released");
+});
+
+test("B04 goto is bounded by the remaining budget, not the original timeout (C05-R4 round 3)", async () => {
+  // Remainder at least one second: worker and goto receive the floored
+  // remainder (1 s here), not the whole original budget.
+  const fake = createFakeBrowser();
+  const adapter = adapterFor(fake);
+  const task = makeTask();
+  fake.state.clearRequestsDelayMs = 1000; // ~1.5 s of the 2.5 s budget left
+  const result = await openExample(adapter, task, { timeoutMs: 2500 });
+  assert.equal(result.ok, true);
+  const gotoRuns = fake.state.runTimeouts.filter((entry) => entry.kind === "goto");
+  assert.equal(gotoRuns.length, 1, "the transition ran once");
+  assert.equal(gotoRuns[0].timeout, 1, "worker timeout is seconds(remainder), not seconds(original)");
+  await adapter.releaseTabs(task, { reason: "test" });
+
+  // Remainder below the one-second granularity: the transition is not
+  // started at all.
+  const fake2 = createFakeBrowser();
+  const adapter2 = adapterFor(fake2);
+  const task2 = makeTask();
+  fake2.state.clearRequestsDelayMs = 1000; // ~100 ms of the 1.1 s budget left
+  const result2 = await openExample(adapter2, task2, { timeoutMs: 1100 });
+  assert.equal(result2.ok, false);
+  assert.equal(result2.code, "timeout");
+  assert.equal(result2.timeout, true);
+  assert.equal(fake2.calls.goto, 0, "no goto below the supported timeout granularity");
+  assert.equal(fake2.state.runTimeouts.filter((entry) => entry.kind === "goto").length, 0, "no goto transition was started");
+  assert.equal(task2.browser.tabs.size, 0, "the owned tab is released");
+});
+
 test("B07 browser work is not started with less than one second left", async () => {
   const fake = createFakeBrowser();
   const adapter = adapterFor(fake);

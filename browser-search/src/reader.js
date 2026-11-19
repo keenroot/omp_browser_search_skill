@@ -214,21 +214,13 @@ export function extractReaderDocument() {
       }
     }
 
-    // Segments are joined exactly as rendered: a space is added only at a
-    // real word boundary (letter/digit on both sides). Punctuation joins
-    // ("Node" + ".js", "@scope" + "/pkg") and the text nodes' own
-    // whitespace are preserved, so excluding a neighbour never alters names
-    // or documentation fragments.
-    const WORD_CHAR = /[\p{L}\p{N}]/u;
-    function joinSegment(acc, seg) {
-      if (acc === "" || seg === "") {
-        return acc + seg;
-      }
-      const tail = Array.from(acc).pop();
-      const head = Array.from(seg)[0];
-      return WORD_CHAR.test(tail) && WORD_CHAR.test(head) ? `${acc} ${seg}` : acc + seg;
-    }
-
+    // Segments are joined exactly as rendered: a DOM-node boundary never
+    // adds a space of its own. Source whitespace — trailing spaces in text
+    // nodes and whitespace-only nodes between tags — provides separation,
+    // and collapse() normalizes it. Excluding a neighbour or splitting a
+    // word across tags ("read<b>File</b>", "学<span>習</span>内容") therefore
+    // never alters the visible text, and punctuation joins ("Node" + ".js")
+    // stay intact (CONTRACT_05 review C05-R2, rounds 2-3).
     function renderedText(el) {
       let out = "";
       const kids = el.childNodes;
@@ -237,7 +229,7 @@ export function extractReaderDocument() {
       }
       for (const child of kids) {
         if (child.nodeType === 3) {
-          out = joinSegment(out, String(child.nodeValue ?? ""));
+          out += String(child.nodeValue ?? "");
           continue;
         }
         if (child.nodeType !== 1) {
@@ -246,7 +238,7 @@ export function extractReaderDocument() {
         if (skipSubtree(child)) {
           continue;
         }
-        out = joinSegment(out, renderedText(child));
+        out += renderedText(child);
       }
       return out;
     }
@@ -275,7 +267,7 @@ export function extractReaderDocument() {
           return;
         }
         if (child.nodeType === 3) {
-          buffer = joinSegment(buffer, String(child.nodeValue ?? ""));
+          buffer += String(child.nodeValue ?? "");
           continue;
         }
         if (child.nodeType !== 1) {
@@ -292,7 +284,7 @@ export function extractReaderDocument() {
           }
           walk(child);
         } else {
-          buffer = joinSegment(buffer, renderedText(child));
+          buffer += renderedText(child);
         }
       }
       if (buffer !== "") {

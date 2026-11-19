@@ -355,7 +355,7 @@ test("R01 extractor: excluded descendants never enter paragraph text at any dept
   assert.match(page.text, /The visible words around both markers must survive extraction intact/);
 });
 
-test("R01 extractor: word and punctuation joins across inline markup are not altered (C05-R2)", () => {
+test("R01 extractor: tag boundaries never add spaces inside words or names (C05-R2)", () => {
   const page = runExtractor(
     makeDomNode("body", {
       children: [
@@ -372,9 +372,20 @@ test("R01 extractor: word and punctuation joins across inline markup are not alt
             }),
             makeDomNode("p", {
               children: [
+                "Use ",
+                makeDomNode("b", { text: "read" }),
+                "File and ",
+                makeDomNode("span", { text: "Open" }),
+                "AI in one document, and CJK text 学",
+                makeDomNode("span", { text: "習" }),
+                "内容。 keeps its exact adjacency. More padding text follows so the paragraph and the article stay deterministically above the extraction threshold.",
+              ],
+            }),
+            makeDomNode("p", {
+              children: [
                 "Compact",
                 makeDomNode("b", { text: "join" }),
-                " without source whitespace keeps a single word boundary. More padding text follows so the paragraph and the article stay deterministically above the extraction threshold.",
+                " without source whitespace stays exactly as rendered. More padding text follows so the paragraph and the article stay deterministically above the extraction threshold.",
               ],
             }),
           ],
@@ -389,7 +400,16 @@ test("R01 extractor: word and punctuation joins across inline markup are not alt
   );
   assert.equal(page.text.includes("Node .js"), false, "no invented space before punctuation");
   assert.equal(page.text.includes("@ scope"), false, "no invented space before a slash path");
-  assert.ok(page.text.includes("Compact join"), "word boundaries without source whitespace stay single");
+  assert.ok(page.text.includes("readFile"), "intra-word split across a tag stays adjacent");
+  assert.equal(page.text.includes("read File"), false, "no invented space inside a split word");
+  assert.ok(page.text.includes("OpenAI"), "camel-case name across a tag stays adjacent");
+  assert.equal(page.text.includes("Open AI"), false, "no invented space inside a split name");
+  assert.ok(page.text.includes("学習内容。"), "CJK text across a tag keeps source adjacency");
+  assert.ok(page.text.includes("Compactjoin"), "markup without source whitespace adds no space");
+  assert.equal(page.text.includes("Compact join"), false, "the tag boundary itself is not a space");
+  // Source whitespace still separates: the trailing spaces of the text
+  // nodes around the markup survive collapse().
+  assert.ok(page.text.includes("Use readFile and OpenAI"), "explicit source spaces are preserved");
 });
 
 test("R01 extractor: thin article falls through to rich main; menu-only yields no method", () => {

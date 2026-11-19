@@ -435,7 +435,17 @@ export function createBrowserAdapter(options = {}) {
     // tab past the budget.
     const navDeadline = Date.now() + Math.max(0, timeoutMs);
     const navRemaining = () => Math.max(0, navDeadline - Date.now());
+    const prepTimeout = () => ({
+      ok: false,
+      code: "timeout",
+      timeout: true,
+      error: makeError("timeout", "request log preparation timed out"),
+    });
     // Request history must describe this navigation, not an earlier one.
+    // After every preparation wait the current remainder is checked: at the
+    // deadline the transition stops without fallback and without goto — a
+    // preparation that spent the budget never launches a navigation
+    // (CONTRACT_05 review C05-R4, rounds 2-3).
     let requestBaseline = 0;
     try {
       if (typeof tab.clearRequests === "function") {
@@ -444,35 +454,48 @@ export function createBrowserAdapter(options = {}) {
         requestBaseline = (await withTimeout(tab.requests(), navRemaining(), "request log preparation")).length;
       }
     } catch (cause) {
-      let fallbackTimedOut = false;
+      if (navRemaining() <= 0) {
+        return prepTimeout();
+      }
+      // Fast non-timeout failure: fall back to a baseline read within the
+      // remaining budget.
       try {
         requestBaseline = (await withTimeout(tab.requests(), navRemaining(), "request log preparation")).length;
       } catch (cause2) {
-        fallbackTimedOut = isTimeout(cause) || isTimeout(cause2);
-        if (!fallbackTimedOut) {
-          requestBaseline = 0;
+        if (isTimeout(cause2) || navRemaining() <= 0) {
+          return prepTimeout();
         }
+        requestBaseline = 0;
       }
-      if (fallbackTimedOut) {
-        return {
-          ok: false,
-          code: "timeout",
-          timeout: true,
-          error: makeError("timeout", "request log preparation timed out"),
-        };
-      }
+    }
+    if (navRemaining() <= 0) {
+      return prepTimeout();
+    }
+    const gotoBudgetMs = navRemaining();
+    if (gotoBudgetMs < 1000) {
+      // The worker/goto timeout granularity is one second; a sub-second
+      // remainder cannot be bounded by it, so the transition is not
+      // started (same convention as openTab with less than one second).
+      return {
+        ok: false,
+        code: "timeout",
+        timeout: true,
+        error: makeError("timeout", "navigation budget is below the supported timeout granularity"),
+      };
     }
     let navError = null;
     try {
-      // tab.run carries a worker-side deadline, so a request that never
-      // produces a navigation commit still ends with a finite outcome.
+      // tab.run carries a worker-side deadline in whole seconds; the floor
+      // never exceeds the remaining budget, so the worker and goto are
+      // bounded by the remainder, not the original timeout.
+      const gotoTimeoutSec = seconds(gotoBudgetMs);
       await tab.run(
         async ({ tab: workerTab }, args) => {
           await workerTab.goto(args.url, { timeout: args.gotoTimeout });
         },
         {
-          args: [{ url: assessed.url, gotoTimeout: seconds(timeoutMs) }],
-          timeout: seconds(timeoutMs),
+          args: [{ url: assessed.url, gotoTimeout: gotoTimeoutSec }],
+          timeout: gotoTimeoutSec,
         },
       );
       task.browser.stats.goto += 1;

@@ -8,6 +8,7 @@
   <p>INLINE-B The second paragraph surrounds a <button type="button">FORM_MARKER</button> button and a <span aria-hidden="true">ARIA_HIDDEN_MARKER</span> hidden span with normal text. Both markers must be excluded at their nesting depth, while the surrounding sentence stays in the paragraph: the visible words around the button and the span must survive extraction intact.</p>
   <p>INLINE-C The third paragraph closes the article and adds more padding so the fixture is deterministic: no marker text may appear anywhere in the extracted result, and the ordinary inline markup of the first paragraph must not have been split into separate paragraphs.</p>
   <p>INLINE-D Documentation names keep their exact punctuation across inline markup: Read <strong>Node</strong>.js and @<span>scope</span>/pkg with the package manager, and the sentence continues with padding text so the fixture stays deterministic.</p>
+  <p>INLINE-E Tag boundaries do not add spaces inside words or names: Use <b>read</b>File and <span>Open</span>AI in one document, and CJK text 学<span>習</span>内容。 keeps its exact adjacency, with padding text so the fixture stays deterministic.</p>
 </article>
 </body>
 </html>

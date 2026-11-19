@@ -1,6 +1,6 @@
 {
   "note": "browser-level fixture: production extractor + classifier in real managed Chromium; fixture HTML at https://fixture.test/<case> via tab.route; no live page is fetched",
-  "revision": "post-review round 2 (C05-R2/R3/R4 remainders), commit under review 5a48efe",
+  "revision": "post-review round 3 (C05-R2 intra-word joins, C05-R4 bounded transition), commit under review 1a97959",
   "fixtures": {
     "article": { "contentStatus": "ok", "method": "article", "paragraphCount": 4, "textLen": 451, "href": "https://fixture.test/article", "title": "Article with semantic markup" },
     "main": { "contentStatus": "ok", "method": "main", "paragraphCount": 3, "textLen": 349, "href": "https://fixture.test/main", "title": "Main landmark page" },
@@ -17,20 +17,21 @@
     "inline-excluded": {
       "contentStatus": "ok",
       "method": "article",
-      "paragraphCount": 5,
-      "textLen": 1059,
+      "paragraphCount": 6,
+      "textLen": 1266,
       "href": "https://fixture.test/inline-excluded",
       "title": "Inline exclusions fixture",
       "inlineMarkersExcluded": true,
       "inlineMarkupKept": true,
-      "inlineJoinsKept": true
+      "inlineJoinsKept": true,
+      "intraWordJoinsKept": true
     },
     "injection": { "contentStatus": "ok", "method": "article", "paragraphCount": 3, "textLen": 449, "href": "https://fixture.test/injection", "title": "Notes on untrusted text", "hiddenMarkerExcluded": true, "inertTextIncluded": true },
     "pdf": { "contentStatus": "unsupported_content", "method": null, "paragraphCount": 0, "textLen": 0, "href": "https://fixture.test/doc.pdf", "title": "" },
     "cleanup": true
   },
-  "round2Assertions": {
-    "inline-excluded": "exact fragment 'Read Node.js and @scope/pkg' present; 'Node .js' and '@ scope' absent (C05-R2 join fix, new fixture paragraph INLINE-D)"
+  "round3Assertions": {
+    "inline-excluded": "exact fragments 'readFile', 'OpenAI', '学習内容。' present; 'read File', 'Open AI' absent (C05-R2 intra-word joins, new paragraph INLINE-E); 'Read Node.js and @scope/pkg' present, 'Node .js'/'@ scope' absent; button and aria-hidden markers excluded; paragraph count 6 (h1 + 5 p) preserved"
   },
   "redirects": {
     "blockedRedirect": {

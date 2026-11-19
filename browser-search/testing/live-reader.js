@@ -153,9 +153,22 @@ export async function runReaderFixtures({ browser }) {
         "no invented space before punctuation (C05-R2)");
       assert(outcome.text.includes("@ scope") === false,
         "no invented space before a slash path (C05-R2)");
+      assert(page.paragraphCount === 6,
+        "excluded descendants and inline markup do not split paragraphs (C05-R2)");
+      assert(outcome.text.includes("readFile") === true,
+        "intra-word split across a tag stays adjacent (C05-R2 round 3)");
+      assert(outcome.text.includes("read File") === false,
+        "no invented space inside a split word (C05-R2 round 3)");
+      assert(outcome.text.includes("OpenAI") === true,
+        "camel-case name across a tag stays adjacent (C05-R2 round 3)");
+      assert(outcome.text.includes("Open AI") === false,
+        "no invented space inside a split name (C05-R2 round 3)");
+      assert(outcome.text.includes("学習内容。") === true,
+        "CJK text across a tag keeps source adjacency (C05-R2 round 3)");
       output[name].inlineMarkersExcluded = true;
       output[name].inlineMarkupKept = true;
       output[name].inlineJoinsKept = true;
+      output[name].intraWordJoinsKept = true;
     }
     if (name === "pdf") {
       assert(page.contentType === "application/pdf", "contentType gate sees the routed content type");
