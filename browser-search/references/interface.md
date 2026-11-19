@@ -1,8 +1,8 @@
-# browser-search — интерфейс (CONTRACT_01–05)
+# browser-search — интерфейс (CONTRACT_01–06)
 
 Доменный API проекта. Схема зафиксирована (`schemaVersion: 1`); браузерные и
-поисковые адаптеры подключаются контрактами 02–06. На этапе 05 bootstrap
-подключает DuckDuckGo, Google и reader. При поставляемом
+поисковые адаптеры подключены: DuckDuckGo, Google и reader (этапы 03–05),
+оркестрация публичных операций — этап 06. При поставляемом
 `engineMode:"both"` успешные оба движка дают `ok`, успех одного — `partial`.
 `read` работает через reader (этап 05).
 
@@ -11,10 +11,18 @@
 ```js
 // OMP JS Eval, reset:true в свежей сессии:
 %load <install-dir>/browser-search/bootstrap.js
-// -> {"ok":true,"lib":"05.0","schemaVersion":1,
+// -> {"ok":true,"lib":"06.0","schemaVersion":1,
 //     "capabilities":["core","browser"],
-//     "note":"DuckDuckGo, Google and reader installed"}
+//     "note":"DuckDuckGo, Google and reader installed","reused":false}
+```
 
+Bootstrap идемпотентен в пределах сессии: повторная загрузка той же версии
+возвращает уже установленный facade (те же registry, task и pending-вкладка)
+и печатает `"reused":true`. Загрузка другой версии facade не заменяет его
+незаметно: результат — `"ok":false,"reason":"version_mismatch"`, существующий
+facade остаётся доступен.
+
+```js
 const api = globalThis.__ompBrowserSearch;
 ```
 

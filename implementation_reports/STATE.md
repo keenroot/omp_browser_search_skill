@@ -1,25 +1,34 @@
 # STATE — OMP browser-search
 
-Обновлено: 2026-11-19. CONTRACT_05 принят REVIEWER. Контракт 06 не начат.
+Обновлено: 2026-11-19. CONTRACT_06 реализован IMPLEMENTER (PASS, ожидается ревью). Контракт 07 не начат.
 
 ## Текущий результат
 
-- 05: **ACCEPTED REVIEWER** по `09448dc23dc42e41b24a8cf4bdfee5c2c1260c29`. C05-R1–R4 закрыты. Независимо повторены 122/122 теста и дополнительные проверки inline-текста и дедлайна перехода. Подробности в `05-review.md`.
-- C05-R2 CLOSED: стыки инлайн-сегментов — точная конкатенация как в рендере; граница тегов не добавляет пробел, разделение даёт только whitespace источника. `readFile`/`OpenAI`/`学習内容。`/`Compactjoin` — без изобретённых пробелов; явные пробелы источника и пунктуационные стыки (`Node.js`, `@scope/pkg`) сохраняются.
-- C05-R4 CLOSED: после каждого ожидания подготовки (успех, catch, fallback) проверяется текущий остаток — по дедлайну переход прекращается `timeout` **без fallback и goto**; worker и goto получают `seconds(остаток)` (floor не превышает остаток), при остатке < 1 с (поддерживаемая гранулярность таймаута) переход не запускается.
-- C05-R1/R3 закрыты REVIEWER (классификация до порога статьи; `hrefOverflow` → диагностический `navigation_error` с `observedUrl:null` при open и resume, префикс не публикуется). Граница Google (унаследованная) закрыта: детерминированный G04-тест.
-- R00/R03 подтверждены свидетельствами IMPLEMENTER: чтение результата DDG `nodejs.org/api/all.html` и следующий фрагмент по курсору. Google в прогоне `markup_changed`. Независимый live-прогон REVIEWER — NOT_RUN; повторный live-поиск не требовался (круг 1: освобождение; круги 2–3: «достаточно локальных/детерминированных сценариев и затронутого Chromium fixture»).
-- Unit: **122/122 PASS** (82 прежних + 35 reader + 4 browser + 1 google; круг 3 добавил 3 browser-теста B04: подготовка на дедлайне, таймаут подготовки с fallback, ограничение goto остатком — все три детерминированно падают на коде до исправления, проверено временным откатом). Лог: `evidence/05-tests.txt`.
-- Evidence: `evidence/05-live.json` (live, fingerprint-редакция, pre-review), `evidence/05-fixtures.json` (ревизия post-review round 3: 15 browser-level fixture-кейсов, включая intra-word-ассерты inline-excluded (новый абзац INLINE-E) и сохранение 6 абзацев, + redirect-перепроверка 02), `evidence/05-tests.txt`. Запросы/токены не публикуются.
-- Следующий этап — CONTRACT_06_ORCHESTRATION по отдельному назначению IMPLEMENTER.
+- 06: **PASS IMPLEMENTER**, отчёт `06-orchestration.md` (ревью не назначено). О00–O07 все PASS: O00–O05, O07 + installer-часть O06 — детерминированные интеграционные тесты (реальные адаптеры + fake browser, 18 новых); O06 (bootstrap/перезагрузка) и полный search/read-запуск — live в реальном OMP. Unit: **140/140 PASS** (122 прежних + 18 новых), лог `evidence/06-tests.txt`; live-свидетельство `evidence/06-live.json` (fingerprint-редакция).
+- 06 — idempotent bootstrap: `src/install.js` (новый) `installBrowserSearchFacade({browser, globalScope, log, clock})` хранит facade в `globalThis.__ompBrowserSearch`; повторная установка той же `libVersion` возвращает тот же объект (`reused:true` — additive поле bootstrap-JSON), чужая версия — старый facade сохраняется + `ok:false, reason:version_mismatch` (молчаливая замена теряла бы task и pending tab). `bootstrap.js` переписан в тонкий 5-строчный скрипт `%load`. `LIB_VERSION` 06.0.
+- 06 — live в реальном OMP: `%load` в свежем Eval `reused:false` (nonce `6860d0c6`), повторный `reused:true`, повторный при активном task `reused:true`; полный прогон search(both) → read (nodejs.org, `dom:main`, 8000 cp) → курсорный фрагмент (без новых вкладок) → уточняющий search с тем же `taskId` (общий бюджет `remainingSearches 2→1`, `unknown_task` не получен) → close (`releasedSources:12, releasedSnapshots:1, releasedCursors:2`, вкладок 0). DDG `ok`; Google `ok`, затем `markup_changed` (live-вариация, честно `partial`). Ручное участие не потребовалось.
+- 06 — live-неподтверждённое (покрыто детерминированно): live consent/CAPTCHA-пауза, probe-путь unresolved `/goto` (live дала direct-результаты), version mismatch (детерминированный installer-тест).
+- 06 — инцидент ядра JS Eval (артефакт отладки): top-level `const browser` в отладочной ячейке затёр `globalThis.browser` (ядро персистит top-level bindings); первый «live»-запуск вернул fake-данные без реальных вкладок/бюджета, обнаружено, ядро сброшено, прогон повторён в чистом ядре. Для SKILL.md (этап 07): предупреждение не объявлять top-level `browser` в JS Eval ячейках.
+- Следующий этап — CONTRACT_07_SKILL_ACCEPTANCE по отдельному назначению IMPLEMENTER: глобальная установка + SKILL.md + полный Qwen-сценарий.
 
 ## Принятые зависимости
 
+- 05: **ACCEPTED REVIEWER** по `09448dc23dc42e41b24a8cf4bdfee5c2c1260c29`. C05-R1–R4 закрыты (стыки инлайн-сегментов — точная конкатенация; дедлайн перехода — `timeout` без fallback/goto, worker и goto получают `seconds(остаток)`). Подробности: `05-reader.md`, `05-review.md`, `evidence/05-*.json`; unit на момент принятия 122/122, лог `evidence/05-tests.txt`.
 - 04: **ACCEPTED REVIEWER** по `ef7b125fd622c39df261f9bb6901bc76dce6c4be`. C04-R1–R4 закрыты. Подробности: `04-google.md`, `04-review.md`, `evidence/04-*.json`.
 - 03: **ACCEPTED REVIEWER**, SHA `8d5f758aa0ea194d07cf2a654ec49d4269f286a2`, `03-duckduckgo.md`, `03-review.md`.
 - 02: **ACCEPTED REVIEWER**, SHA `9e93767f92d25767120edbab242d59944c97e5a3`, `02-lifecycle.md`, `02-review.md`. C02-R1–R3 CLOSED. (Изменено в 05: additive `destinationUrl` в `navigate()`, перепроверен в 05.)
 - 01: **ACCEPTED REVIEWER**, SHA `8e450860fc6e94ea66f54b78e3c5667c1622d962`, `01-core.md`, `01-review.md`.
 - 00: **ACCEPTED** после R1–R9 и решений 01/02. `00-runtime.md`, `00-review.md`, `01-visible-gpu.md`; runbook: `spikes/omp-browser-search/runbook.md`.
+
+## Реализация 06
+
+- `browser-search/src/install.js` (новый): `installBrowserSearchFacade({browser, globalScope, log, clock})` → production `createFacade({configSource: createSkillConfigSource(), engines:[createDuckDuckGoAdapter(), createGoogleAdapter()], reader: createReaderAdapter(), browser, clock})`; хранение в `globalScope[GLOBAL_KEY]` (`__ompBrowserSearch`); та же `libVersion` → возврат существующего facade с печатным `"reused":true`; чужая версия → существующий facade сохраняется, печатается `"ok":false,"reason":"version_mismatch"` (замена потеряла бы task и pending tab).
+- `browser-search/bootstrap.js` (переписан): тонкий `%load`-скрипт — `installBrowserSearchFacade({browser: globalThis.browser ?? null, globalScope: globalThis, log: print})`.
+- `browser-search/src/version.js`: `LIB_VERSION` 06.0. Схемы операций `search`/`read`/`resume`/`close` и бюджеты не менялись; additive — поле `reused` в bootstrap-JSON (задокументировано в `interface.md`, раздел «Загрузка», заголовок 01–06).
+- `browser-search/test/orchestration.test.js` (новый, 18 тестов): production `createFacade` + production `createBrowserAdapter` + реальные адаптеры DDG/Google/reader поверх `createFakeBrowser` (fake возвращает документированные формы выводов экстракторов, страницы — по вкладке через обёртку `browser.tab`). O00 (3 engineMode + 6 плохих конфигов без browser), O01 (merge + occurrences с рангами), O02 (partial + оба empty → ok без ссылок), O03 (пауза/резюме: данные первого движка, 0 повторных goto, verify по имени паузной вкладки), O04 (общий бюджет 2/6/48000 → 2/5/40000 → 2/5/32000 → 1/5/32000; снапшот конфига task; failed read не переписывает поиск), O05 (close/повтор/TTL/отмена, чужая вкладка не тронута), O07 (JSON ≤ 400000 cp в худшем кейсе, поля в лимитах, stack/DOM не публикуются), O06 installer-level (reused + mismatch).
+- `browser-search/testing/live-orchestration.js` (новый): `runOrchestrationStart` / `runOrchestrationFinish` для JS Eval (см. «Текущий результат»); при `needs_user_action` — возврат facade API и pending для явного ручного resume, автоповторов нет.
+- Unit: `node --test --test-isolation=none browser-search/test/*.test.js` → **140/140 PASS** (~52 с), лог `evidence/06-tests.txt`.
+- Live: `evidence/06-live.json` (fingerprint-редакция) — см. «Текущий результат».
 
 ## Реализация 05
 

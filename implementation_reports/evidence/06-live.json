@@ -1,0 +1,129 @@
+{
+  "contract": "CONTRACT_06_ORCHESTRATION",
+  "date": "2026-07-19",
+  "environment": "OMP 18.22.0, JS Eval (Bun 1.4.4), managed Chromium (Chrome for Testing 150.0.7871.24), Ubuntu, графический дисплей",
+  "queries": "never published; fingerprints only (len + codepoint sum)",
+  "bootstrap": {
+    "file": "<repo>/browser-search/bootstrap.js",
+    "load1_fresh_kernel": {
+      "ok": true,
+      "lib": "06.0",
+      "schemaVersion": 1,
+      "capabilities": ["core", "browser"],
+      "note": "DuckDuckGo, Google and reader installed",
+      "reused": false
+    },
+    "load2_reload_no_state": {
+      "ok": true,
+      "lib": "06.0",
+      "schemaVersion": 1,
+      "capabilities": ["core", "browser"],
+      "note": "DuckDuckGo, Google and reader installed",
+      "reused": true
+    },
+    "load3_reload_with_active_task": {
+      "ok": true,
+      "lib": "06.0",
+      "schemaVersion": 1,
+      "capabilities": ["core", "browser"],
+      "note": "DuckDuckGo, Google and reader installed",
+      "reused": true
+    },
+    "sessionNonce": "6860d0c6",
+    "note": "loads 2 and 3 returned the installed facade (reused:true) with the same session nonce; the active task survived load 3 (follow-up search on the same taskId succeeded with the shared budget)"
+  },
+  "start": {
+    "lib": "06.0",
+    "queryFingerprint": { "len": 29, "sum": 2922 },
+    "stage": "search",
+    "taskTabsBefore": 0,
+    "search": {
+      "status": "ok",
+      "operationId": "o_2205f302441de3b0",
+      "budget": { "remainingSearches": 2, "remainingReads": 6, "remainingTextChars": 48000 },
+      "engines": [
+        { "engine": "duckduckgo", "status": "ok", "extractedCount": 10, "returnedCount": 5, "errorCode": null },
+        { "engine": "google", "status": "ok", "extractedCount": 2, "returnedCount": 2, "errorCode": null }
+      ],
+      "resultsCount": 7,
+      "results": [
+        { "title": "Stream | Node.js v26.13.1 Documentation", "urlStatus": "direct", "sourceId": "s_a89e2ab008663b77" },
+        { "title": "Node.js Streams - GeeksforGeeks", "urlStatus": "direct", "sourceId": "s_5166008c8c5e37e6" },
+        { "title": "How To Use Streams | Node.js Learn", "urlStatus": "direct", "sourceId": "s_567c6d19b8e6a8a2" },
+        { "title": "Stream | Node.js 26.13.1 Documentation", "urlStatus": "direct", "sourceId": "s_f4feaeeb9922309a" },
+        { "title": "Node.js Streams: Complete Guide (Readable, Writable, Transform)", "urlStatus": "direct", "sourceId": "s_abbc6a846b5dcc6c" },
+        { "title": "Node.js v6.2.0 Documentation", "urlStatus": "unresolved", "sourceId": "s_220f0cea196adf43" },
+        { "title": "Stream", "urlStatus": "unresolved", "sourceId": "s_9009a78197eabdc9" }
+      ],
+      "error": null
+    },
+    "taskId": "t_45fbfe3362c779c0",
+    "readTarget": { "sourceId": "s_a89e2ab008663b77", "urlStatus": "direct" },
+    "read": {
+      "status": "ok",
+      "contentStatus": "ok",
+      "extractionMethod": "dom:main",
+      "title": "Stream | Node.js v26.13.1 Documentation",
+      "requestedUrl": "https://nodejs.org/api/stream.html",
+      "observedUrl": "https://nodejs.org/api/stream.html",
+      "textLen": 8000,
+      "textHead": "Stream#\n\nSource Code: lib/stream.js\n\nStability: 2 - Stable\n\nA stream is an abstract interface for working with streaming data in Node.js. The node:stream module",
+      "nextCursor": "c_fdba5b4cd01d3a78",
+      "budget": { "remainingSearches": 2, "remainingReads": 5, "remainingTextChars": 40000 },
+      "error": null
+    },
+    "cursorFragment": {
+      "status": "ok",
+      "textLen": 8000,
+      "nextCursor": "c_2eff739b1a62b856",
+      "tabsUnchanged": true,
+      "budget": { "remainingSearches": 2, "remainingReads": 5, "remainingTextChars": 32000 }
+    },
+    "taskTabsAfter": 0,
+    "note": "task left open; bootstrap was re-loaded (reused:true) before the follow-up"
+  },
+  "finish": {
+    "lib": "06.0",
+    "taskId": "t_45fbfe3362c779c0",
+    "followUpFingerprint": { "len": 38, "sum": 3714 },
+    "stage": "follow-up-search",
+    "followUpSearch": {
+      "status": "partial",
+      "operationId": "o_8d9eb3e6b03ecd30",
+      "budget": { "remainingSearches": 1, "remainingReads": 5, "remainingTextChars": 32000 },
+      "engines": [
+        { "engine": "duckduckgo", "status": "ok", "extractedCount": 10, "returnedCount": 5, "errorCode": null },
+        { "engine": "google", "status": "markup_changed", "extractedCount": 0, "returnedCount": 0, "errorCode": "markup_changed" }
+      ],
+      "resultsCount": 5,
+      "results": [
+        { "title": "What is a way for error handling with Node.js streams?", "urlStatus": "direct", "sourceId": "s_151a2102112053ea" },
+        { "title": "Pipe Error Handling: Building Reliable Stream Applications", "urlStatus": "direct", "sourceId": "s_f473502cd543608a" },
+        { "title": "Error Handling in Node.js Streams: Best Practices", "urlStatus": "direct", "sourceId": "s_d31fceb1bc572195" },
+        { "title": "Node.js stream.pipeline Error Handling and Cleanup", "urlStatus": "direct", "sourceId": "s_822de7bae619d306" },
+        { "title": "Stream Pipelines: Error Propagation, Cleanup, and Cancellation", "urlStatus": "direct", "sourceId": "s_fc04fb32272e8c96" }
+      ],
+      "error": null
+    },
+    "close": {
+      "status": "ok",
+      "cleanup": {
+        "closed": true,
+        "pendingCancelled": false,
+        "releasedSources": 12,
+        "releasedSnapshots": 1,
+        "releasedCursors": 2
+      }
+    },
+    "taskTabsAfter": 0,
+    "note": "task closed; resources released"
+  },
+  "postRunTabs": [],
+  "liveBudgetUsed": { "searches": 2, "reads": 2, "textCharsReturned": 16000 },
+  "notes": [
+    "The follow-up search ran on the SAME taskId after the bootstrap was re-loaded with the task active: the registry survived (no unknown_task) and the shared budget continued (remainingSearches 2 -> 1).",
+    "Google was live 'ok' (2 extracted) in the first search and 'markup_changed' in the follow-up: live markup variance is reported honestly as partial.",
+    "The cursor fragment opened no new tab (tabsUnchanged) and did not consume an open attempt (remainingReads unchanged at 5).",
+    "close released 12 sources (7 + 5), 1 snapshot and 2 cursors; no browser tabs remain."
+  ]
+}
