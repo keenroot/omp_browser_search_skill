@@ -703,6 +703,7 @@ export function createFacade(options = {}) {
       sourceTruncated: source.sourceTruncated === true,
       pending: normalizePendingPayload(source.pending),
       pendingState: source.pendingState ?? null,
+      error: normalizeAdapterError(source.error),
     };
   }
 
@@ -874,6 +875,7 @@ export function createFacade(options = {}) {
 
     const error =
       context.adapterError ??
+      outcome.error ??
       makeError(outcome.contentStatus, `read finished with contentStatus ${outcome.contentStatus}`);
     return finalize(task, operation, startedAtMs, RESULT_STATUS.FAILED, {
       error,

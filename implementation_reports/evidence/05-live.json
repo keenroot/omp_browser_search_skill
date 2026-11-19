@@ -1,0 +1,181 @@
+{
+  "contract": "05-reader",
+  "check": "R00",
+  "date": "2026-11-19",
+  "environment": "OMP 18.22.0, managed Chromium 150.0.7871.24 (headed default via facade, visible shared tabs), OMP JS Eval (Bun 1.4.4), lib 05.0, config engineMode both (test config source, shipped config untouched)",
+  "method": "single ordinary live production search (both engines) through the installed facade path (createFacade + createBrowserAdapter + DDG/Google adapters + createReaderAdapter), exactly one search, no re-trigger; reads within the task budget",
+  "queryFingerprint": {
+    "len": 21,
+    "sum": 2091,
+    "note": "query published as fingerprint only (length + sum of code points), per COMMON rule 8"
+  },
+  "result": {
+    "queryFingerprint": {
+      "len": 21,
+      "sum": 2091
+    },
+    "stage": "search",
+    "search": {
+      "schemaVersion": 1,
+      "taskId": "t_c868b775d62ab084",
+      "operationId": "o_888b95c0e7ec1ed9",
+      "startedAt": "2026-11-19T17:23:58.862Z",
+      "finishedAt": "2026-11-19T17:24:18.945Z",
+      "status": "partial",
+      "budget": {
+        "remainingSearches": 2,
+        "remainingReads": 6,
+        "remainingTextChars": 48000
+      },
+      "query": "<redacted: query fingerprint len 21, sum 2091>",
+      "engines": [
+        {
+          "engine": "duckduckgo",
+          "status": "ok",
+          "extractedCount": 10,
+          "returnedCount": 5,
+          "durationMs": 7669
+        },
+        {
+          "engine": "google",
+          "status": "markup_changed",
+          "extractedCount": 0,
+          "returnedCount": 0,
+          "durationMs": 12412,
+          "error": {
+            "code": "markup_changed",
+            "message": "Google organic result rows, the result container, or a confirmed empty-state marker were not found"
+          }
+        }
+      ],
+      "results": [
+        {
+          "sourceId": "s_eb7b5264c30a389d",
+          "title": "All | Node.js v26.13.1 Documentation",
+          "url": "https://nodejs.org/api/all.html",
+          "urlStatus": "direct",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 1
+            }
+          ],
+          "snippet": "Node.js package.json field definitions \"name\" \"main\" \"type\" \"exports\" \"imports\" Modules: TypeScript Enabling Full TypeScript support Type stripping Determining module system TypeScript features Importing types without type keyword Non-file forms of input Source maps Type stripping in dependencies Paths aliases Net IPC support Identifying paths ..."
+        },
+        {
+          "sourceId": "s_07473af2caf33f67",
+          "title": "About this documentation | Node.js v26.13.1 Documentation",
+          "url": "https://nodejs.org/api/documentation.html",
+          "urlStatus": "direct",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 2
+            }
+          ],
+          "snippet": "About this documentation # Welcome to the official API reference documentation for Node.js! Node.js is a JavaScript runtime built on the V8 JavaScript engine. Contributing # Report errors in this documentation in the issue tracker. See the contributing guide for directions on how to submit pull requests. Stability index #"
+        },
+        {
+          "sourceId": "s_5c2acdeefb9a4bdf",
+          "title": "About this documentation | Node.js 26.13.1 Documentation",
+          "url": "https://beta.docs.nodejs.org/",
+          "urlStatus": "direct",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 3
+            }
+          ],
+          "snippet": "Node.js® is a free, open-source, cross-platform JavaScript runtime environment that lets developers create servers, web apps, command line tools and scripts."
+        },
+        {
+          "sourceId": "s_3740a92dab02dfa1",
+          "title": "Node.js Tutorial - W3Schools",
+          "url": "https://www.w3schools.com/nodejs/",
+          "urlStatus": "direct",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 4
+            }
+          ],
+          "snippet": "Node.js is a free, open source tool that lets you run JavaScript outside the web browser. With Node.js, you can build fast and scalable applications like web servers, APIs, tools, and more."
+        },
+        {
+          "sourceId": "s_f9a750195d7ac5c7",
+          "title": "node/doc/api/documentation.md at main · nodejs/node · GitHub",
+          "url": "https://github.com/nodejs/node/blob/main/doc/api/documentation.md",
+          "urlStatus": "direct",
+          "occurrences": [
+            {
+              "engine": "duckduckgo",
+              "rank": 5
+            }
+          ],
+          "snippet": "About this documentation Welcome to the official API reference documentation for Node.js! Node.js is a JavaScript runtime built on the V8 JavaScript engine."
+        }
+      ]
+    },
+    "resultsSummary": [
+      {
+        "title": "All | Node.js v26.13.1 Documentation",
+        "urlStatus": "direct"
+      },
+      {
+        "title": "About this documentation | Node.js v26.13.1 Documentation",
+        "urlStatus": "direct"
+      },
+      {
+        "title": "About this documentation | Node.js 26.13.1 Documentation",
+        "urlStatus": "direct"
+      },
+      {
+        "title": "Node.js Tutorial - W3Schools",
+        "urlStatus": "direct"
+      },
+      {
+        "title": "node/doc/api/documentation.md at main · nodejs/node · GitHub",
+        "urlStatus": "direct"
+      }
+    ],
+    "directRead": {
+      "status": "ok",
+      "contentStatus": "ok",
+      "extractionMethod": "dom:main",
+      "title": "All | Node.js v26.13.1 Documentation",
+      "requestedUrl": "https://nodejs.org/api/all.html",
+      "observedUrl": "https://nodejs.org/api/all.html",
+      "textLen": 8000,
+      "textHead": "Default and System Keychains\n\nTrust:\n\nLocal Machine (accessed via )\n\nTrust:\n\nCurrent User (accessed via )\n\nTrust:\n\nType:\n\n| | | | | | | |\n\n| | | | | | |\n\nwith t",
+      "nextCursor": "c_07d26e30013d29f1",
+      "error": null
+    },
+    "probeRead": null,
+    "cursorFragment": {
+      "status": "ok",
+      "contentStatus": "ok",
+      "textLen": 8000,
+      "nextCursor": "c_ebf836bc128cd374",
+      "tabsUnchanged": true
+    },
+    "close": {
+      "status": "ok",
+      "cleanup": {
+        "closed": true,
+        "pendingCancelled": false,
+        "releasedSources": 5,
+        "releasedSnapshots": 1,
+        "releasedCursors": 2
+      }
+    },
+    "api": null
+  },
+  "observations": [
+    "search status partial: duckduckgo ok (10 extracted, 5 returned), google markup_changed (0 rows recognized) — engine-level outcome, not a reader issue; all five merged results are direct DuckDuckGo URLs",
+    "direct read R00: nodejs.org/api/all.html read ok via dom:main; requestedUrl === observedUrl; fragment 8000 chars with nextCursor",
+    "cursor fragment R03: second read by cursor returned ok, no new tab and no re-navigation (tabsUnchanged true)",
+    "probe path (unresolved /goto): not exercised in this live run because no unresolved result was returned; the path is covered by unit tests (probe via blocked-redirect destinationUrl, non-engine absolute href refusal) and the 02 redirect fixture (05-fixtures.json redirects)",
+    "no manual action was required: no consent screen, no CAPTCHA"
+  ],
+  "cleanup": "facade close: closed true, releasedSources 5, releasedSnapshots 1, releasedCursors 2; no managed tabs left open"
+}

@@ -1,5 +1,5 @@
 export const SCHEMA_VERSION = 1;
-export const LIB_VERSION = "04.0";
+export const LIB_VERSION = "05.0";
 
 // Final limits fixed by CONTRACT_01 (INTERFACES table, no measured data in 00
 // justified a change). Character limits count Unicode code points.

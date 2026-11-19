@@ -526,11 +526,20 @@ export function createBrowserAdapter(options = {}) {
         : null;
     if (blockedDocument) {
       const destination = originOf(String(blockedDocument.url ?? ""));
+      const rawDestinationUrl = String(blockedDocument.url ?? "");
       return {
         ok: false,
         code: CODES.NAVIGATION_BLOCKED,
         stage: "redirect",
         destination,
+        // CONTRACT_05 additive: the full blocked document request URL (path
+        // and query included), bounded. Lets a caller resolve an opaque
+        // wrapper (e.g. a search-engine /goto link) from the request log
+        // instead of guessing. Additive: existing fields unchanged.
+        destinationUrl:
+          rawDestinationUrl === ""
+            ? null
+            : truncateText(rawDestinationUrl, LIMITS.urlMaxChars).text,
         blockedRequests: blockedDocuments.length,
         error: makeError(
           CODES.NAVIGATION_BLOCKED,

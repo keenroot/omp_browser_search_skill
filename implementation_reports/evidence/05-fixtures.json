@@ -1,0 +1,119 @@
+{
+  "contract": "05-reader",
+  "date": "2026-11-19",
+  "environment": "OMP 18.22.0, managed Chromium 150.0.7871.24 (headless, shared), OMP JS Eval (Bun 1.4.4), lib 05.0",
+  "method": "production extractReaderDocument + classifyReaderDocument executed in real Chromium on fixture HTML served at https://fixture.test/<case> via tab.route (no live page fetched); redirect re-check drives the real createBrowserAdapter.openTab",
+  "fixtures": {
+    "note": "browser-level fixture: production extractor + classifier in real managed Chromium; fixture HTML at https://fixture.test/<case> via tab.route; no live page is fetched",
+    "article": {
+      "contentStatus": "ok",
+      "method": "article",
+      "paragraphCount": 4,
+      "textLen": 451,
+      "href": "https://fixture.test/article",
+      "title": "Article with semantic markup"
+    },
+    "main": {
+      "contentStatus": "ok",
+      "method": "main",
+      "paragraphCount": 3,
+      "textLen": 349,
+      "href": "https://fixture.test/main",
+      "title": "Main landmark page"
+    },
+    "body-fallback": {
+      "contentStatus": "ok",
+      "method": "body",
+      "paragraphCount": 3,
+      "textLen": 421,
+      "href": "https://fixture.test/body-fallback",
+      "title": "Body fallback page"
+    },
+    "menu-only": {
+      "contentStatus": "empty",
+      "method": null,
+      "paragraphCount": 0,
+      "textLen": 0,
+      "href": "https://fixture.test/menu-only",
+      "title": "Menu only page"
+    },
+    "captcha": {
+      "contentStatus": "needs_user_action",
+      "method": null,
+      "paragraphCount": 0,
+      "textLen": 0,
+      "href": "https://fixture.test/captcha",
+      "title": "Verify you are human"
+    },
+    "consent": {
+      "contentStatus": "needs_user_action",
+      "method": null,
+      "paragraphCount": 0,
+      "textLen": 0,
+      "href": "https://fixture.test/consent",
+      "title": "Consent screen"
+    },
+    "login": {
+      "contentStatus": "access_required",
+      "method": null,
+      "paragraphCount": 0,
+      "textLen": 0,
+      "href": "https://fixture.test/login",
+      "title": "Sign in to continue"
+    },
+    "paywall": {
+      "contentStatus": "access_required",
+      "method": null,
+      "paragraphCount": 0,
+      "textLen": 0,
+      "href": "https://fixture.test/paywall",
+      "title": "Paid article"
+    },
+    "error-404": {
+      "contentStatus": "empty",
+      "method": null,
+      "paragraphCount": 0,
+      "textLen": 0,
+      "href": "https://fixture.test/error-404",
+      "title": "404 — Page not found"
+    },
+    "injection": {
+      "contentStatus": "ok",
+      "method": "article",
+      "paragraphCount": 3,
+      "textLen": 449,
+      "href": "https://fixture.test/injection",
+      "title": "Notes on untrusted text",
+      "hiddenMarkerExcluded": true,
+      "inertTextIncluded": true
+    },
+    "pdf": {
+      "contentStatus": "unsupported_content",
+      "method": null,
+      "paragraphCount": 0,
+      "textLen": 0,
+      "href": "https://fixture.test/doc.pdf",
+      "title": ""
+    },
+    "cleanup": true
+  },
+  "redirects": {
+    "blockedRedirect": {
+      "ok": false,
+      "code": "navigation_blocked",
+      "stage": "redirect",
+      "destination": "http://127.0.0.1:1",
+      "destinationUrl": "http://127.0.0.1:1/secret",
+      "blockedRequests": 1,
+      "tabsAfter": 0
+    },
+    "selfRedirectCycle": {
+      "ok": false,
+      "code": "runtime_error",
+      "timeout": false,
+      "error": "runtime_error",
+      "tabsAfter": 0
+    }
+  },
+  "note": "fixture DOM classes: extraction methods (article/main/body), empty menu, challenge/consent pauses, login/paywall walls, 404, untrusted-text injection (R07), application/pdf contentType gate; redirects: 302 to allowed_domains-blocked host (destinationUrl, CONTRACT_02 additive) and self-redirect cycle (finite runtime_error outcome)"
+}

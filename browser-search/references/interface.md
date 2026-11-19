@@ -1,18 +1,19 @@
-# browser-search — интерфейс (CONTRACT_01–04)
+# browser-search — интерфейс (CONTRACT_01–05)
 
 Доменный API проекта. Схема зафиксирована (`schemaVersion: 1`); браузерные и
-поисковые адаптеры подключаются контрактами 02–06. На этапе 04 bootstrap
-подключает DuckDuckGo и Google; reader отсутствует. При поставляемом
+поисковые адаптеры подключаются контрактами 02–06. На этапе 05 bootstrap
+подключает DuckDuckGo, Google и reader. При поставляемом
 `engineMode:"both"` успешные оба движка дают `ok`, успех одного — `partial`.
-`read` пока возвращает `adapter_unavailable`.
+`read` работает через reader (этап 05).
 
 ## Загрузка
 
 ```js
 // OMP JS Eval, reset:true в свежей сессии:
 %load <install-dir>/browser-search/bootstrap.js
-// -> {"ok":true,"lib":"04.0","schemaVersion":1,
-//     "capabilities":["core","browser"],...}
+// -> {"ok":true,"lib":"05.0","schemaVersion":1,
+//     "capabilities":["core","browser"],
+//     "note":"DuckDuckGo, Google and reader installed"}
 
 const api = globalThis.__ompBrowserSearch;
 ```
@@ -136,7 +137,8 @@ Payload: `query`, `engines[]`, `results[]`.
         | "blocked" | "needs_user_action" | "timeout" | "navigation_error"
         | "extraction_error" | "invalid_source" | "stale_source"
         | "budget_exhausted",
-  text: "…", extractionMethod: "dom", truncated: false,
+  text: "…", extractionMethod: "dom:article" | "dom:main" | "dom:body" | "none",
+  truncated: false,
   sourceTruncated: false, nextCursor: "c_0123456789abcdef" | null
 }
 ```
@@ -211,10 +213,11 @@ await api.close({ taskId: "t_…" });
 //      releasedSources: 1, releasedSnapshots: 0, releasedCursors: 0 } }
 ```
 
-На этапе 04 шаг 1 работает с DuckDuckGo и Google. Шаг 2 пока возвращает
-`adapter_unavailable`.
-`capabilities:["core","browser"]` описывает инфраструктуру; установленный
-движок указан в bootstrap `note`. Полный skill ещё не собирался.
+На этапе 05 шаг 1 работает с DuckDuckGo и Google, шаг 2 — через reader
+(этап 05); шаги 2–3 показывают фрагменты одной страницы без повторного
+открытия.
+`capabilities:["core","browser"]` описывает инфраструктуру; установленные
+движок(и) и reader указаны в bootstrap `note`.
 
 ## DuckDuckGo (этап 03)
 
@@ -387,6 +390,63 @@ await api.close({ taskId: "t_…" });
   продолжение моделируется переходом на bound search URL с body
   post-consent SERP (`consent-serp.html`) → `ok`. Адаптер-level
   навигация/проверка URL покрываются unit-тестами и live-прогоном.
+
+## Reader (этап 05)
+
+- `src/reader.js`: `createReaderAdapter({emptyWaitMs?})` → `{open(ctx),
+  resume(ctx)}` по общей границе адаптеров. Bootstrap регистрирует reader,
+  не меняя поставляемый конфиг `both`. Reader — только через управляемый
+  браузер OMP (JS Eval + Chromium); HTTP-фолбэков нет.
+- Один closure-free `extractReaderDocument` исполняется и на live-страницах,
+  и на фикстурах (тот же managed Chromium): кандидаты по порядку
+  `article → main → [role=main] → [role=article] →
+  [itemprop=articleBody] → body`; статья — не менее 2 абзацев И не менее
+  300 code points. Инлайн-разметка остаётся в одном абзаце (рендеренный
+  `innerText`). `script/style/form/iframe/embed/...` никогда не входят в
+  текст; `nav/header/footer/aside` исключаются всегда; скрытые поддерева
+  (`aria-hidden="true"`, `checkVisibility()===false`) пропускаются —
+  скрытые инструкции не извлекаются. Лимиты программы: текст ≤24000,
+  абзацев ≤500, абзац ≤8000. `extractionMethod` — `dom:article` /
+  `dom:main` / `dom:body` / `none`.
+- До навигации: URL с неподдерживаемым расширением (.pdf, .zip, .mp4, ...)
+  → `unsupported_content` без открытия; после загрузки contentType-gate —
+  запасной (не-HTML → `unsupported_content`).
+- Host-классификация (порядок): нет body → `extraction_error`; не-HTML →
+  `unsupported_content`; challenge-виджет/форма → `needs_user_action`
+  (`reason:"source_challenge"`); consent-маркеры → `needs_user_action`
+  (`reason:"source_consent"`); paywall-маркер/фраза в первых 1000 символах
+  → `access_required` (обход не выполняется); 401 → `access_required`;
+  403/429 → `blocked`; порог статьи → `ok`; login-форма при тонкой
+  странице → `access_required` (боковая login-форма при полноценной
+  статье не мешает); прочие 4xx → `empty`; иначе → `empty`.
+- Тонкий контент на 2xx/304/null повторно читается с интервалом 250 мс до
+  `emptyWaitMs` (по умолчанию 5000 мс); 4xx и login-стены терминальны
+  сразу.
+- Пауза: challenge и consent reader НЕ кликает автоматически (единственное
+  автодействие skill — «отклонить всё» Google в этапе 04). Вкладка
+  остаётся открытой; `resume` только после явного сообщения пользователя:
+  пере-оценка того же экстрактора в той же вкладке (без submit/reload/
+  навигации), затем повторная проверка allowlist хоста (выполнение
+  challenge может перенести по www/apex-паре; префикс `chrome-error:`
+  допустим) и пере-классификация. Challenge остался — та же пауза;
+  терминальный исход — вкладка закрывается. Allowlist вкладки —
+  верифицированный хост плюс его www/apex-пара.
+- `unresolved` /goto (этап 04, `url:null`): назначение выясняется только
+  навигацией — probe в слоте `read:probe` на хосте движка (Google:
+  `google.com`/`www.google.com`/`consent.google.com`; DuckDuckGo:
+  `duckduckgo.com`/`www.duckduckgo.com`); относительный href резолвится от
+  base движка, абсолютный href вне хостов движки не навигирует. Остался на
+  хосте движки → неразрешимо; blocked redirect → назначение берётся из
+  request log (`destinationUrl`, additive-изменение этапа 02), затем
+  `assessUrl` + проверка хоста; успех → чтение цели, `requestedUrl` =
+  разрешённое назначение. Неразрешимые исходы возвращают
+  `requestedUrl:null` — адрес не выдумывается.
+- Проверки: тот же unit-прогон; OMP: `testing/live-reader.js` —
+  фикстуры на `https://fixture.test/<case>` (production-экстрактор +
+  классификатор в реальном Chromium; PDF через `application/pdf`
+  contentType; скрытые инструкции R07), redirect-перепроверка этапа 02
+  (302 → blocked по allowed_domains: `destinationUrl`; self-redirect-цикл
+  → конечный исход) и один live-поиск `both` с чтением.
 
 ## Лимиты (окончательные)
 
