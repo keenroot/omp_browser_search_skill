@@ -1,6 +1,29 @@
 import { LIMITS } from "./version.js";
 import { collapseSingleLine, truncateText } from "./text.js";
 
+// Public error text must not carry runtime diagnostics (C06-R2): stack
+// frames live on lines after the first (or as inline "at <frame>" tokens),
+// and internal file paths appear as file:// URIs, POSIX paths or Windows
+// paths with an optional :line:col suffix. Error messages in this library
+// are controlled phrases and never contain such tokens legitimately, so the
+// stripping applies to every makeError message; page/article content never
+// passes through makeError.
+const INTERNAL_PATH =
+  /file:\/\/[^\s"'`)\]]*|(?:\/[A-Za-z0-9._~-]+){2,}(?::\d+(?::\d+)?)?|[A-Za-z]:\\[^\s"'`)\]]*/g;
+const STACK_FRAME = /\bat\s+(?:async\s+)?[A-Za-z_$][\w$]*(?:\.[\w$]+)*(?:\s*\([^)]*\))?/g;
+
+export function sanitizeDiagnosticText(value) {
+  if (typeof value !== "string" || value === "") {
+    return "";
+  }
+  const first = value.split("\n").find((line) => line.trim() !== "") ?? "";
+  return first
+    .replace(INTERNAL_PATH, " ")
+    .replace(STACK_FRAME, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
 export const CODES = Object.freeze({
   INVALID_CONFIG: "invalid_config",
   INVALID_INPUT: "invalid_input",
@@ -88,7 +111,7 @@ export function isUrlStatus(value) {
 }
 
 export function makeError(code, message) {
-  const boundedMessage = truncateText(collapseSingleLine(message), LIMITS.errorMessageMaxChars);
+  const boundedMessage = truncateText(sanitizeDiagnosticText(message), LIMITS.errorMessageMaxChars);
   const boundedCode = truncateText(collapseSingleLine(String(code)), LIMITS.errorCodeMaxChars);
   const safeCode = boundedCode.text || "error";
   return { code: safeCode, message: boundedMessage.text || safeCode };

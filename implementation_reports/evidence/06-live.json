@@ -1,10 +1,27 @@
 {
   "contract": "CONTRACT_06_ORCHESTRATION",
-  "date": "2026-07-19",
+  "date": "2026-11-19",
+  "supplementDate": "2026-11-20 (C06-R3: cwd evidence of a fresh load)",
   "environment": "OMP 18.22.0, JS Eval (Bun 1.4.4), managed Chromium (Chrome for Testing 150.0.7871.24), Ubuntu, графический дисплей",
   "queries": "never published; fingerprints only (len + codepoint sum)",
   "bootstrap": {
     "file": "<repo>/browser-search/bootstrap.js",
+    "cwdEvidence_R3": {
+      "date": "2026-11-20",
+      "kernel": "fresh JS Eval (reset), no prior session state",
+      "cwd": "/tmp",
+      "cwdOutsideProject": true,
+      "loadOutput": {
+        "ok": true,
+        "lib": "06.0",
+        "schemaVersion": 1,
+        "capabilities": ["core", "browser"],
+        "note": "DuckDuckGo, Google and reader installed",
+        "reused": false
+      },
+      "sessionNonce": "b7b64a8c",
+      "note": "fresh %load from a cwd outside the project: relative module imports resolve against the bootstrap file, not the cwd; a repeated external search/read was not required per review"
+    },
     "load1_fresh_kernel": {
       "ok": true,
       "lib": "06.0",
@@ -119,7 +136,7 @@
     "note": "task closed; resources released"
   },
   "postRunTabs": [],
-  "liveBudgetUsed": { "searches": 2, "reads": 2, "textCharsReturned": 16000 },
+  "liveBudgetUsed": { "searches": 2, "reads": 2, "readsNote": "two read calls on the task: the primary read and the cursor fragment (the cursor call consumes no open attempt)", "textCharsReturned": 16000 },
   "notes": [
     "The follow-up search ran on the SAME taskId after the bootstrap was re-loaded with the task active: the registry survived (no unknown_task) and the shared budget continued (remainingSearches 2 -> 1).",
     "Google was live 'ok' (2 extracted) in the first search and 'markup_changed' in the follow-up: live markup variance is reported honestly as partial.",

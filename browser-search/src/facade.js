@@ -454,6 +454,12 @@ export function createFacade(options = {}) {
       resumeState.timeExhausted = false;
     }
     for (let index = resumeState.nextIndex; index < resumeState.engineNames.length; index += 1) {
+      if (task.status === "closed") {
+        // A public close that returned before this engine starts stops the
+        // orchestration: no remaining engine is attempted (C06-R1).
+        appendNotAttempted(resumeState, "task was closed", CODES.CANCELLED);
+        break;
+      }
       if (remainingOperationMs(task, startedAtMs) <= 0) {
         appendNotAttempted(
           resumeState,
@@ -474,6 +480,14 @@ export function createFacade(options = {}) {
       );
       resumeState.outcomes.push(outcome);
       resumeState.nextIndex = index + 1;
+
+      if (task.status === "closed") {
+        // A public close that returned while this engine was running stops
+        // the orchestration: the late outcome creates no pause, no merged
+        // sources and no further engine (C06-R1).
+        appendNotAttempted(resumeState, "task was closed", CODES.CANCELLED);
+        break;
+      }
 
       if (outcome.status === ENGINE_STATUS.CANCELLED) {
         // User cancellation stops the whole operation; remaining engines are
@@ -1335,6 +1349,14 @@ export function createFacade(options = {}) {
           resumeState.limitPerEngine,
         );
         resumeState.outcomes[resumeState.pausedIndex] = normalized;
+
+        if (task.status === "closed") {
+          // A public close that returned while the paused engine was being
+          // resumed stops the orchestration: no pause, no merged sources
+          // and no remaining engine (C06-R1).
+          resumeState.pausedIndex = -1;
+          return runSearchLoop(task, operation, startedAtMs, resumeState, previousExpiry);
+        }
 
         if (normalized.status === ENGINE_STATUS.CANCELLED) {
           appendNotAttempted(resumeState);

@@ -23,6 +23,7 @@ import { createDuckDuckGoAdapter } from "../src/duckduckgo.js";
 import { createGoogleAdapter } from "../src/google.js";
 import { createReaderAdapter } from "../src/reader.js";
 import { installBrowserSearchFacade } from "../src/install.js";
+import { sanitizeDiagnosticText } from "../src/errors.js";
 import { makeClock, hexSequence } from "../testing/helpers.js";
 import { LIMITS, LIB_VERSION } from "../src/version.js";
 
@@ -227,6 +228,56 @@ function setupOrchestrator(options = {}) {
     stats,
     clock,
   };
+}
+
+// Hold the first post-navigation evaluate on a tab whose name includes
+// `slot` (the tab must have left about:blank) until the test releases it.
+// Models an in-flight engine/read whose DOM work is paused while the public
+// close runs, after its navigation already happened (C06-R1).
+function holdEvaluate(s, slot) {
+  const gate = { hit: false, release: null };
+  const prevTab = s.browser.tab.bind(s.browser);
+  s.browser.tab = (name) => {
+    const tab = prevTab(name);
+    const prevEvaluate = tab.evaluate.bind(tab);
+    tab.evaluate = async (fn, ...args) => {
+      if (!gate.hit && String(name).includes(slot)) {
+        const url = await tab.url();
+        if (url !== "about:blank") {
+          gate.hit = true;
+          await new Promise((resolve) => {
+            gate.release = resolve;
+          });
+        }
+      }
+      return prevEvaluate(fn, ...args);
+    };
+    return tab;
+  };
+  return gate;
+}
+
+// Poll until the predicate holds (real timers drive the fake-browser flow).
+async function waitUntil(predicate, what, timeoutMs = 10000) {
+  const startedAt = Date.now();
+  while (!predicate()) {
+    if (Date.now() - startedAt > timeoutMs) {
+      throw new Error(`timed out waiting for ${what}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+// Capture the task object the browser adapter opens a tab for, so a test can
+// read internal state (sources, pending) after a public close (C06-R1).
+function captureTask(s) {
+  const ref = { task: null };
+  const prevOpenTab = s.base.openTab.bind(s.base);
+  s.base.openTab = (task, options) => {
+    if (!ref.task) ref.task = task;
+    return prevOpenTab(task, options);
+  };
+  return ref;
 }
 
 // ---------------------------------------------------------------------------
@@ -632,6 +683,72 @@ test("O05 a global cancel stops the whole operation and the remaining engines", 
   assert.ok(s.names().includes(foreignName), "the foreign tab survives cancellation");
 });
 
+test("C06-R1 a close while the first engine is running stops the remaining engines", async () => {
+  const s = setupOrchestrator({
+    pages: {
+      [DDG_SLOT]: ddgPage({ cards: [card("A", "https://example.org/a")] }),
+      [GOOGLE_SLOT]: googlePage({ cards: [card("G", "https://example.org/g")] }),
+    },
+  });
+  const foreignName = "foreign-close-mid-run";
+  s.addForeignTab(foreignName, "https://example.org/foreign");
+  const held = holdEvaluate(s, DDG_SLOT);
+  const ref = captureTask(s);
+
+  const searchPromise = s.facade.search({ query: "close mid run" });
+  await waitUntil(() => ref.task !== null && held.hit, "the held DuckDuckGo evaluate");
+  assert.ok(s.gotoLog.some((u) => u.includes("duckduckgo.com")), "the DDG navigation ran");
+
+  const closeResult = await s.facade.close({ taskId: ref.task.id });
+  assert.equal(closeResult.status, "ok", "the public close returns ok");
+  const gotosAfterClose = s.gotoLog.length;
+
+  held.release();
+  const out = await searchPromise;
+  assert.equal(out.status, "cancelled", "the in-flight search ends cancelled");
+  assert.equal(out.error.code, "cancelled");
+  assert.ok(!out.pending, "a late result creates no new pause");
+  assert.equal(out.results, undefined, "a late result is not merged");
+  assert.equal(s.gotoLog.length, gotosAfterClose, "no navigation starts after the close");
+  assert.equal(s.stats.google.searchCalls, 0, "the remaining engine is not attempted");
+  assert.equal(ref.task.sources.size, 0, "no late source is stored on the closed task");
+  assert.equal(ref.task.status, "closed", "the registry entry is not restored");
+  assert.ok(s.names().includes(foreignName), "the foreign tab survives the mid-run close");
+});
+
+test("C06-R1 a close while a paused engine is resumed stops the remaining engines", async () => {
+  const s = setupOrchestrator({
+    pages: {
+      [DDG_SLOT]: ddgPage({ challenge: true }),
+      [GOOGLE_SLOT]: googlePage({ cards: [card("G", "https://example.org/g")] }),
+    },
+  });
+  const foreignName = "foreign-close-resume";
+  s.addForeignTab(foreignName, "https://example.org/foreign");
+  const out = await s.facade.search({ query: "close during resume" });
+  assert.equal(out.status, "needs_user_action");
+  assert.equal(out.engines[0].status, "needs_user_action");
+
+  // The manual action is done (page swap), the resume starts and its
+  // evaluate is held; the public close returns while it is held.
+  s.pages[DDG_SLOT] = ddgPage({ cards: [card("A", "https://example.org/a")] });
+  const held = holdEvaluate(s, DDG_SLOT);
+  const resumePromise = s.facade.resume({ taskId: out.taskId, operationId: out.operationId });
+  await waitUntil(() => held.hit, "the held resume evaluate");
+
+  const closeResult = await s.facade.close({ taskId: out.taskId });
+  assert.equal(closeResult.status, "ok", "the public close returns ok");
+  const gotosAfterClose = s.gotoLog.length;
+
+  held.release();
+  const resumed = await resumePromise;
+  assert.equal(resumed.status, "cancelled", "the in-flight resume ends cancelled");
+  assert.ok(!resumed.pending, "a late result creates no new pause");
+  assert.equal(s.gotoLog.length, gotosAfterClose, "no navigation starts after the close");
+  assert.equal(s.stats.google.searchCalls, 0, "the remaining engine is not attempted");
+  assert.ok(s.names().includes(foreignName), "the foreign tab survives the mid-resume close");
+});
+
 // ---------------------------------------------------------------------------
 // O07 — JSON volume is bounded; raw DOM and internal stacks never enter a
 // normal result.
@@ -708,6 +825,59 @@ test("O07 internal stacks and raw DOM never enter a normal result", async () => 
   }
 });
 
+test("C06-R2 a goto exception does not leak stack lines or internal paths", async () => {
+  // Direct checks of the shared sanitizer: the review's exact message shape
+  // (stack lines + file:// and Windows paths) is reduced to the first safe
+  // line; controlled phrases pass through unchanged.
+  assert.equal(
+    sanitizeDiagnosticText(
+      "navigation failed\n" +
+        "    at async navigate (file:///fixture/adapter.js:8:1)\n" +
+        "    at async read (file:///fixture/facade.js:9:1)",
+    ),
+    "navigation failed",
+  );
+  assert.equal(
+    sanitizeDiagnosticText(
+      "boom at Object.run (file:///x/y.js:1:2)\n    at async z (C:\\proj\\src\\a.js:3:4)",
+    ),
+    "boom",
+  );
+  assert.equal(sanitizeDiagnosticText("the page has no main content text"), "the page has no main content text");
+  assert.equal(sanitizeDiagnosticText("url rejected: scheme file: is not allowed"), "url rejected: scheme file: is not allowed");
+
+  // End to end: a read whose navigation throws an error carrying a stack.
+  const s = setupOrchestrator({
+    pages: {
+      [DDG_SLOT]: ddgPage({ cards: [card("A", "https://example.org/a")] }),
+      [GOOGLE_SLOT]: googlePage({ cards: [card("G", "https://example.org/g")] }),
+      [READ_SLOT]: readerPage({ url: "https://example.org/a" }),
+    },
+  });
+  const found = await s.facade.search({ query: "goto error query" });
+  assert.equal(found.status, "ok");
+  const source = found.results.find((r) => r.urlStatus === "direct");
+  assert.ok(source);
+
+  const stacky = new Error(
+    "navigation failed\n" +
+      "    at async navigate (file:///fixture/adapter.js:8:1)\n" +
+      "    at async read (file:///fixture/facade.js:9:1)",
+  );
+  s.state.gotoError = stacky;
+  const read = await s.facade.read({ taskId: found.taskId, sourceId: source.sourceId });
+  assert.equal(read.status, "failed");
+  assert.ok(read.error, "the failure carries an error");
+  assert.equal(read.error.code, "runtime_error");
+  assert.ok(Array.from(read.error.message).length > 0, "a safe diagnostic remains");
+  assert.ok(Array.from(read.error.message).length <= LIMITS.errorMessageMaxChars);
+  const json = JSON.stringify(read);
+  assert.ok(!json.includes("at async"), "no stack trace syntax");
+  assert.ok(!json.includes("file://"), "no file:// internal paths");
+  assert.ok(!json.includes("fixture"), "no internal fixture paths");
+  assert.ok(!json.includes("adapter.js"), "no internal source file names");
+});
+
 // ---------------------------------------------------------------------------
 // O06 (installer level) — re-loading the bootstrap does not create a second
 // registry and does not lose a pending task/tab. The fresh-Eval and
@@ -722,9 +892,16 @@ test("O06 re-install reuses the facade and a pending task survives the reload", 
     },
   });
   const scope = { __ompBrowserSearch: s.facade };
+
+  // The pending state is created BEFORE the reload: a search pauses on the
+  // Google challenge with DDG data already collected.
+  const out = await s.facade.search({ query: "reload query" });
+  assert.equal(out.status, "needs_user_action");
+  const pausedTab = s.names().find((n) => n.includes(GOOGLE_SLOT));
+  assert.ok(pausedTab);
+
   const logs = [];
   const log = (text) => logs.push(text);
-
   const reloaded = installBrowserSearchFacade({ globalScope: scope, log });
   assert.equal(reloaded.reused, true);
   assert.equal(reloaded.facade, s.facade, "no second facade/registry is created");
@@ -733,12 +910,8 @@ test("O06 re-install reuses the facade and a pending task survives the reload", 
   assert.equal(printed.reused, true);
   assert.equal(printed.lib, LIB_VERSION);
 
-  // The task created before the reload is still pending and resumable
-  // through the "reloaded" facade: the pending tab and operation are intact.
-  const out = await s.facade.search({ query: "reload query" });
-  assert.equal(out.status, "needs_user_action");
-  const pausedTab = s.names().find((n) => n.includes(GOOGLE_SLOT));
-  assert.ok(pausedTab);
+  // The task pending before the reload is still resumable through the
+  // "reloaded" facade: the pending tab and operation are intact.
   s.pages[GOOGLE_SLOT] = googlePage({ cards: [card("G", "https://example.org/g")] });
   const resumed = await reloaded.facade.resume({ taskId: out.taskId, operationId: out.operationId });
   assert.equal(resumed.status, "ok");
