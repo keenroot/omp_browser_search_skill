@@ -114,6 +114,20 @@ export function extractReaderDocument() {
   } catch {
     hasLoginForm = false;
   }
+  // A visible password form in the main content (not inside nav/header/
+  // footer/aside) is an access wall even when the page carries a lot of
+  // text; a form in a non-content region does not block a real article.
+  let hasContentLoginForm = false;
+  try {
+    const password = document.querySelector('input[type="password"]');
+    const form = password && password.closest ? password.closest("form") : null;
+    if (form && isVisible(form)) {
+      const shell = form.closest ? form.closest("nav, header, footer, aside") : null;
+      hasContentLoginForm = shell === null;
+    }
+  } catch {
+    hasContentLoginForm = false;
+  }
   let paywallMarker = false;
   try {
     paywallMarker = document.querySelectorAll('[id*="paywall" i], [class*="paywall" i], [data-paywall]').length > 0;
@@ -171,11 +185,13 @@ export function extractReaderDocument() {
   }
 
   // Paragraph collection: a "text leaf" (no visible block-level element
-  // children) contributes its full rendered text as one paragraph — inline
-  // markup stays joined. Elements with block children are walked in document
-  // order: direct text nodes flush at block boundaries. innerText is
-  // layout-aware, so display:none descendants (hidden instructions) and
-  // script/style content never contribute.
+  // children) contributes its rendered text as one paragraph — inline markup
+  // stays joined. Elements with block children are walked in document order:
+  // direct text nodes flush at block boundaries. renderedText applies the
+  // exclusion rules (form controls, marked non-content, aria-hidden,
+  // display:none) at every nesting level, so excluded descendants never
+  // reappear through their parents, and script/style content never
+  // contributes.
   function collect(root) {
     const paragraphs = [];
     let total = 0;
@@ -198,12 +214,26 @@ export function extractReaderDocument() {
       }
     }
 
-    function elementText(el) {
-      try {
-        return typeof el.innerText === "string" ? el.innerText : (el.textContent ?? "");
-      } catch {
-        return el.textContent ?? "";
+    function renderedText(el) {
+      let out = "";
+      const kids = el.childNodes;
+      if (!kids || typeof kids[Symbol.iterator] !== "function") {
+        return out;
       }
+      for (const child of kids) {
+        if (child.nodeType === 3) {
+          out += String(child.nodeValue ?? "") + " ";
+          continue;
+        }
+        if (child.nodeType !== 1) {
+          continue;
+        }
+        if (skipSubtree(child)) {
+          continue;
+        }
+        out += renderedText(child) + " ";
+      }
+      return out;
     }
 
     function walk(el) {
@@ -221,7 +251,7 @@ export function extractReaderDocument() {
         }
       }
       if (!hasBlockChild) {
-        push(elementText(el));
+        push(renderedText(el));
         return;
       }
       let buffer = "";
@@ -247,7 +277,7 @@ export function extractReaderDocument() {
           }
           walk(child);
         } else {
-          buffer += elementText(child) + " ";
+          buffer += renderedText(child) + " ";
         }
       }
       if (buffer !== "") {
@@ -334,6 +364,7 @@ export function extractReaderDocument() {
     hasChallengeForm,
     hasConsent,
     hasLoginForm,
+    hasContentLoginForm,
     paywallMarker,
     paywallPhrase,
     errorTitle,
@@ -362,9 +393,12 @@ export function isReaderArticle(page) {
 }
 
 // Host-side classification. Order matters: non-HTML content, then the manual
-// actions (challenge, consent), then access gates (paywall, 401), then the
-// HTTP status, then the article threshold. A thin page with a login form is
-// an access wall; a thin error page is empty.
+// actions (challenge, consent — they keep their priority even on 403/503),
+// then the paywall, then HTTP errors (401, 403/429, any other >= 400), then
+// recognized error pages by title, then an access wall in the main content,
+// then the article threshold. A thin page whose only form sits in a
+// non-content region is an access wall; a long error page is never an
+// article; a real article with a nav/aside login form stays readable.
 export function classifyReaderDocument(page, context = {}) {
   const p = page !== null && typeof page === "object" ? page : {};
   const status = Number.isFinite(context.status) ? Math.floor(context.status) : null;
@@ -423,6 +457,33 @@ export function classifyReaderDocument(page, context = {}) {
       error: makeError("blocked", `the server refused the request (HTTP ${status})`),
     };
   }
+  // HTTP errors are classified before any success text: a long 404/503 page
+  // is an error page, not an article.
+  if (status !== null && status >= 400) {
+    return {
+      contentStatus: "empty",
+      ...base,
+      error: makeError("empty", `no article text on the error page (HTTP ${status})`),
+    };
+  }
+  // A recognized error page (title like "404 - Page not found") served with
+  // a 2xx status is an error, not an article, whatever its length.
+  if (p.errorTitle === true) {
+    return {
+      contentStatus: "empty",
+      ...base,
+      error: makeError("empty", "the page presents an error title and no article is declared"),
+    };
+  }
+  // A visible password form in the main content is an access wall even when
+  // the page carries a lot of text.
+  if (p.hasContentLoginForm === true) {
+    return {
+      contentStatus: "access_required",
+      ...base,
+      error: makeError("access_required", "the page requires login to continue"),
+    };
+  }
   if (isReaderArticle(p)) {
     return { contentStatus: "ok", ...base, text: typeof p.text === "string" ? p.text : "" };
   }
@@ -431,13 +492,6 @@ export function classifyReaderDocument(page, context = {}) {
       contentStatus: "access_required",
       ...base,
       error: makeError("access_required", "the page shows a login form and no article text"),
-    };
-  }
-  if (status !== null && status >= 400) {
-    return {
-      contentStatus: "empty",
-      ...base,
-      error: makeError("empty", `no article text on the error page (HTTP ${status})`),
     };
   }
   return {
@@ -526,12 +580,26 @@ export function createReaderAdapter(options = {}) {
   // The main document status of the current navigation, from the tab's
   // request log. The adapter treats 4xx/5xx documents as loaded DOM; the
   // status still distinguishes an error page from a normal one.
-  async function mainDocumentStatus(ctx, record, finalUrl) {
-    let requests = [];
+  //
+  // The wait is bounded by the remaining stage budget (CONTRACT_05 review
+  // C05-R4): a request log that does not answer in time is a finite
+  // timeout, never a reason to keep the operation — and its tab — alive.
+  // A log that resolves after the deadline is discarded; content read past
+  // the budget is not published.
+  async function mainDocumentStatus(ctx, stage, record, finalUrl) {
+    const { remaining } = stage;
+    const waitMs = remaining();
+    if (waitMs <= 0) {
+      return { status: null, overdue: true };
+    }
+    let requests;
     try {
-      requests = await ctx.browser.tab(record.name).requests();
+      requests = await deadlineCall(ctx.browser.tab(record.name).requests(), waitMs);
     } catch {
-      return null;
+      return { status: null, overdue: true };
+    }
+    if (remaining() <= 0) {
+      return { status: null, overdue: true };
     }
     for (let i = requests.length - 1; i >= 0; i -= 1) {
       const request = requests[i];
@@ -542,10 +610,10 @@ export function createReaderAdapter(options = {}) {
         continue;
       }
       if (sameDocumentUrl(request.url, finalUrl)) {
-        return request.status;
+        return { status: request.status, overdue: false };
       }
     }
-    return null;
+    return { status: null, overdue: false };
   }
 
   // Bounded settle: a 2xx document without article text may still be
@@ -594,7 +662,15 @@ export function createReaderAdapter(options = {}) {
         });
       }
       if (status === null) {
-        status = await mainDocumentStatus(ctx, record, page.href);
+        const probeStatus = await mainDocumentStatus(ctx, stage, record, page.href);
+        if (probeStatus.overdue) {
+          return outcome("timeout", {
+            requestedUrl: targetUrl,
+            observedUrl: typeof page.href === "string" ? page.href : null,
+            error: makeError("timeout", "browser time ran out while reading the page request log"),
+          });
+        }
+        status = probeStatus.status;
       }
       cls = classifyReaderDocument(page, { status });
       const base = {
@@ -631,14 +707,18 @@ export function createReaderAdapter(options = {}) {
   // Resolve an unresolved source (url null + diagnosticHref) with one bounded
   // probe navigation under the search engine's allowlist. The external
   // redirect is blocked before delivery by the adapter; the destination
-  // address comes from the adapter's request-log result.
+  // address comes from the adapter's request-log result (destinationUrl,
+  // passed whole by the adapter — truncated prefixes are never navigated).
+  // The probe reference itself (probeHref, the full un-truncated href) must
+  // pass assessUrl before any browser work: an over-limit reference stays
+  // unresolvable.
   async function probeUnresolved(ctx, stage) {
     const { remaining } = stage;
     const source = ctx.source ?? {};
     const occurrences = Array.isArray(source.occurrences) ? source.occurrences : [];
     const engine = occurrences.length > 0 && typeof occurrences[0].engine === "string" ? occurrences[0].engine : null;
     const probe = engine ? ENGINE_PROBE[engine] : null;
-    const href = typeof ctx.diagnosticHref === "string" ? ctx.diagnosticHref.trim() : "";
+    const href = typeof ctx.probeHref === "string" ? ctx.probeHref.trim() : "";
     if (!probe || href === "") {
       return { status: "unresolvable", detail: "no engine-internal reference to probe" };
     }
@@ -655,12 +735,18 @@ export function createReaderAdapter(options = {}) {
     } catch {
       return { status: "unresolvable", detail: "the reference is not parsable" };
     }
+    const assessedReference = assessUrl(absolute);
+    if (!assessedReference.ok) {
+      // A reference beyond the URL limit is never truncated into a new
+      // address; it stays unresolvable without a browser call.
+      return { status: "unresolvable", detail: "the engine reference does not pass the URL limit" };
+    }
     if (remaining() < 1000) {
       return { status: "timeout" };
     }
     const opened = await ctx.browserAdapter.openTab(ctx.task, {
       slot: PROBE_SLOT,
-      url: absolute,
+      url: assessedReference.url,
       allowedHosts: probe.hosts,
       kind: "probe",
       timeoutMs: Math.min(NAVIGATION_TIMEOUT_MS, remaining()),
@@ -915,7 +1001,15 @@ export function createReaderAdapter(options = {}) {
           error: makeError("navigation_error", "the page left the tab's allowed hosts"),
         });
       }
-      const status = await mainDocumentStatus(ctx, record, href);
+      const probeStatus = await mainDocumentStatus(ctx, stage, record, href);
+      if (probeStatus.overdue) {
+        return outcome("timeout", {
+          requestedUrl,
+          observedUrl: href !== "" ? href : null,
+          error: makeError("timeout", "browser time ran out while reading the page request log"),
+        });
+      }
+      const status = probeStatus.status;
       const cls = classifyReaderDocument(page, { status });
       const base = {
         requestedUrl,

@@ -1076,6 +1076,9 @@ export function createFacade(options = {}) {
         source,
         requestedUrl: source.url,
         diagnosticHref: source.diagnosticHref ?? null,
+        // Full un-truncated reference for the probe; diagnosticHref is the
+        // bounded display value and must never be a navigation basis.
+        probeHref: source.probeHref ?? null,
         nowMs,
         remainingMs: budget.remainingMs,
         deadlineAtMs: budget.deadlineAtMs,

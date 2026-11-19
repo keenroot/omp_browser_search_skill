@@ -1,7 +1,7 @@
 import { LIMITS } from "./version.js";
 import { URL_STATUS, isUrlStatus } from "./errors.js";
 import { normalizeDisplayText } from "./text.js";
-import { assessUrl } from "./url_policy.js";
+import { assessUrl, probeHrefOf } from "./url_policy.js";
 
 // Conservative per-result normalisation. URL is kept only when it passes the
 // reading policy; an unusable raw href is retained as bounded diagnostics.
@@ -14,6 +14,7 @@ export function normalizeResultItem(raw) {
   let url = null;
   let urlStatus = URL_STATUS.UNRESOLVED;
   let diagnosticHref;
+  let probeHref;
 
   const rawUrl = typeof item.url === "string" && item.url.trim() !== "" ? item.url : null;
   if (rawUrl !== null) {
@@ -23,9 +24,13 @@ export function normalizeResultItem(raw) {
       urlStatus = isUrlStatus(item.urlStatus) ? item.urlStatus : URL_STATUS.DIRECT;
     } else {
       diagnosticHref = normalizeDisplayText(rawUrl, LIMITS.diagnosticMaxChars).text;
+      probeHref = probeHrefOf(rawUrl);
     }
   } else if (typeof item.diagnosticHref === "string" && item.diagnosticHref.trim() !== "") {
     diagnosticHref = normalizeDisplayText(item.diagnosticHref, LIMITS.diagnosticMaxChars).text;
+    // The engine adapters pass the full reference separately; the display
+    // diagnosticHref is truncated and must never be a navigation basis.
+    probeHref = probeHrefOf(item.probeHref);
   }
 
   const result = { title, url, urlStatus };
@@ -34,6 +39,9 @@ export function normalizeResultItem(raw) {
   }
   if (diagnosticHref !== undefined) {
     result.diagnosticHref = diagnosticHref;
+  }
+  if (probeHref !== null) {
+    result.probeHref = probeHref;
   }
   return result;
 }
@@ -80,6 +88,10 @@ export function mergeEngineOutcome(acc, outcome, limitPerEngine, makeSourceId) {
     }
     if (item.diagnosticHref !== undefined) {
       doc.diagnosticHref = item.diagnosticHref;
+    }
+    if (item.probeHref !== undefined) {
+      // Internal probe reference only; publicResult never publishes it.
+      doc.probeHref = item.probeHref;
     }
     if (item.url !== null) {
       acc.byKey.set(item.url, doc);

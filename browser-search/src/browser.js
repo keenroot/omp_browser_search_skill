@@ -7,6 +7,10 @@ import { rememberCleanupError } from "./lifecycle.js";
 
 const BLOCKED_BY_POLICY = "blocked by allowed_domains";
 const PAGE_READ_MAX_CHARS = 2000;
+// Transport cap for the blocked-redirect destinationUrl: far above
+// LIMITS.urlMaxChars, so a capped value can never pass assessUrl and is
+// therefore never navigated to (an over-limit destination stays unresolved).
+const DESTINATION_URL_TRANSPORT_MAX = 65536;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
@@ -533,13 +537,17 @@ export function createBrowserAdapter(options = {}) {
         stage: "redirect",
         destination,
         // CONTRACT_05 additive: the full blocked document request URL (path
-        // and query included), bounded. Lets a caller resolve an opaque
-        // wrapper (e.g. a search-engine /goto link) from the request log
-        // instead of guessing. Additive: existing fields unchanged.
+        // and query included) from the request log, so a caller can resolve
+        // an opaque wrapper (e.g. a search-engine /goto link) instead of
+        // guessing. The transport cap sits far above LIMITS.urlMaxChars, so
+        // a capped value can never be a navigation target: assessUrl rejects
+        // anything longer than urlMaxChars, and an over-limit destination
+        // stays unresolved. Display diagnostics use the origin-only
+        // `destination`. Additive: existing fields unchanged.
         destinationUrl:
           rawDestinationUrl === ""
             ? null
-            : truncateText(rawDestinationUrl, LIMITS.urlMaxChars).text,
+            : rawDestinationUrl.slice(0, DESTINATION_URL_TRANSPORT_MAX),
         blockedRequests: blockedDocuments.length,
         error: makeError(
           CODES.NAVIGATION_BLOCKED,

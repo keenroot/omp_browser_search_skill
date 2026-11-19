@@ -1,4 +1,4 @@
-import { assessUrl } from "./url_policy.js";
+import { assessUrl, probeHrefOf } from "./url_policy.js";
 import { normalizeDisplayText } from "./text.js";
 import { LIMITS } from "./version.js";
 
@@ -18,10 +18,14 @@ export function isInternalGoogleHost(host) {
 }
 
 export function resolveGoogleHref(href) {
+  // diagnosticHref is the bounded display value; probeHref carries the full
+  // reference for the read-stage probe (CONTRACT_05). A truncated display
+  // value is never a navigation basis.
   const unresolved = () => ({
     url: null,
     urlStatus: "unresolved",
     diagnosticHref: normalizeDisplayText(href, LIMITS.diagnosticMaxChars).text,
+    probeHref: probeHrefOf(href),
   });
   if (typeof href !== "string" || Array.from(href).length > LIMITS.urlMaxChars) {
     return unresolved();

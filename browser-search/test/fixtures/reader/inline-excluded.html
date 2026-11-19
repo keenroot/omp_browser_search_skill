@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Inline exclusions fixture</title></head>
+<body>
+<article>
+  <h1>Inline exclusions fixture</h1>
+  <p>INLINE-A The first paragraph carries <b>bold markup</b> and <i>italic markup</i> that must stay inside the same paragraph when the extractor joins inline markup, and the paragraph continues with enough padding text to keep the article region comfortably above the extraction threshold.</p>
+  <p>INLINE-B The second paragraph surrounds a <button type="button">FORM_MARKER</button> button and a <span aria-hidden="true">ARIA_HIDDEN_MARKER</span> hidden span with normal text. Both markers must be excluded at their nesting depth, while the surrounding sentence stays in the paragraph: the visible words around the button and the span must survive extraction intact.</p>
+  <p>INLINE-C The third paragraph closes the article and adds more padding so the fixture is deterministic: no marker text may appear anywhere in the extracted result, and the ordinary inline markup of the first paragraph must not have been split into separate paragraphs.</p>
+</article>
+</body>
+</html>

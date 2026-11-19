@@ -70,6 +70,16 @@ export async function runReaderFixtures({ browser }) {
     ["login", "https://fixture.test/login", "login", 200, "access_required", null, null],
     ["paywall", "https://fixture.test/paywall", "paywall", 200, "access_required", null, null],
     ["error-404", "https://fixture.test/error-404", "error-404", 404, "empty", null, null],
+    // Review C05-R1: long error pages and long login walls must not clear
+    // the article threshold before the status/login classification. The
+    // extractor still sees body-level text (method "body"); the classifier
+    // must refuse to publish it.
+    ["error-404-long", "https://fixture.test/error-404-long", "error-404-long", 404, "empty", "body", null],
+    ["soft-error", "https://fixture.test/soft-error", "soft-error", 200, "empty", "body", null],
+    ["login-long", "https://fixture.test/login-long", "login-long", 200, "access_required", "body", null],
+    // Review C05-R2: excluded descendants (button, aria-hidden) inside a
+    // paragraph must not reappear through their parent.
+    ["inline-excluded", "https://fixture.test/inline-excluded", "inline-excluded", 200, "ok", "article", null],
     ["injection", "https://fixture.test/injection", "injection", 200, "ok", "article", null],
     // pdf: body is irrelevant — the contentType gate must fire before any
     // HTML parsing; the article markup proves it is never interpreted.
@@ -109,6 +119,36 @@ export async function runReaderFixtures({ browser }) {
         "visible instruction-like text is returned as inert data (R07)");
       output[name].hiddenMarkerExcluded = true;
       output[name].inertTextIncluded = true;
+    }
+    if (name === "error-404-long" || name === "soft-error") {
+      // The extractor may still see text above the threshold; the classifier
+      // must refuse to publish it as an article.
+      assert(page.paragraphCount >= 2 && page.text.length >= 300,
+        `${name}: fixture must clear the article threshold to prove the gate`);
+      assert(outcome.text === "", `${name}: error text is never published`);
+      output[name].thresholdCleared = true;
+      output[name].textNotPublished = true;
+    }
+    if (name === "login-long") {
+      assert(page.paragraphCount >= 2 && page.text.length >= 300,
+        "login-long: fixture must clear the article threshold to prove the gate");
+      assert(page.hasContentLoginForm === true,
+        "login-long: the password form is in the main content, not a nav region");
+      assert(outcome.text === "", "login-long: wall text is never published");
+      output[name].thresholdCleared = true;
+      output[name].contentLoginForm = true;
+    }
+    if (name === "inline-excluded") {
+      assert(page.text.includes("FORM_MARKER") === false,
+        "button text inside a paragraph must be excluded at depth (C05-R2)");
+      assert(page.text.includes("ARIA_HIDDEN_MARKER") === false,
+        "aria-hidden text inside a paragraph must be excluded at depth (C05-R2)");
+      assert(outcome.text.includes("bold markup") === true,
+        "ordinary inline markup stays in the paragraph (C05-R2)");
+      assert(outcome.text.includes("survive extraction intact") === true,
+        "text around excluded descendants survives (C05-R2)");
+      output[name].inlineMarkersExcluded = true;
+      output[name].inlineMarkupKept = true;
     }
     if (name === "pdf") {
       assert(page.contentType === "application/pdf", "contentType gate sees the routed content type");

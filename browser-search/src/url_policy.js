@@ -153,3 +153,23 @@ export function assessUrl(raw) {
 
   return { ok: true, url: parsed.href };
 }
+
+// The full reference for the read-stage probe of an unresolved source
+// (CONTRACT_05): the un-truncated href exactly as observed. The cap sits
+// far above LIMITS.urlMaxChars, so a capped value can never be a navigation
+// target — assessUrl rejects anything above the limit, and an over-limit
+// reference stays unresolvable. Display diagnostics use the separately
+// bounded diagnosticHref (LIMITS.diagnosticMaxChars) instead.
+const PROBE_HREF_TRANSPORT_MAX = 65536;
+
+export function probeHrefOf(raw) {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const trimmed = raw.trim();
+  const points = Array.from(trimmed);
+  if (points.length === 0 || points.length > PROBE_HREF_TRANSPORT_MAX) {
+    return null;
+  }
+  return points.join("");
+}

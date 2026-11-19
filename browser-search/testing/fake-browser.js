@@ -24,6 +24,9 @@ export function createFakeBrowser(options = {}) {
     },
     requests: [],
     requestsOnGoto: [],
+    // Per-goto request logs (FIFO): lets a test give the probe navigation a
+    // blocked redirect and the following read navigation a normal document.
+    requestsOnGotoQueue: null,
     targets: [],
     closedTargets: [],
     gotoError: null,
@@ -32,6 +35,12 @@ export function createFakeBrowser(options = {}) {
     evaluateError: null,
     closeError: null,
     openError: null,
+    // Request-log hang simulation (CONTRACT_05 review C05-R4): from the
+    // requestsHangFrom-th requests() call on, the log never answers unless
+    // the test resolves it late via hungRequestsResolve.
+    requestsHang: false,
+    requestsHangFrom: 1,
+    hungRequestsResolve: null,
     runs: 0,
   };
   const calls = {
@@ -43,6 +52,7 @@ export function createFakeBrowser(options = {}) {
     run: 0,
     tabs: 0,
     clearRequests: 0,
+    requests: 0,
   };
   let targetSeq = 0;
 
@@ -66,7 +76,11 @@ export function createFakeBrowser(options = {}) {
           throw state.gotoError;
         }
         record.url = state.gotoFinalUrl ?? url;
-        for (const request of state.requestsOnGoto) {
+        let entries = state.requestsOnGoto;
+        if (Array.isArray(state.requestsOnGotoQueue) && state.requestsOnGotoQueue.length > 0) {
+          entries = state.requestsOnGotoQueue.shift() ?? [];
+        }
+        for (const request of entries) {
           state.requests.push({ ...request });
         }
       },
@@ -74,6 +88,16 @@ export function createFakeBrowser(options = {}) {
         return record.url;
       },
       async requests() {
+        calls.requests += 1;
+        if (state.requestsHang && calls.requests >= state.requestsHangFrom) {
+          if (!state.hungRequestsResolve) {
+            state.hungRequestsPromise = new Promise((resolve) => {
+              state.hungRequestsResolve = () =>
+                resolve(state.requests.map((request) => ({ ...request })));
+            });
+          }
+          return state.hungRequestsPromise;
+        }
         return state.requests.map((request) => ({ ...request }));
       },
       async clearRequests() {
