@@ -228,6 +228,46 @@ test("G04 a stage budget shorter than the wait window ends in timeout with clean
   assert.equal(classifyGoogleDocument({ hasRso: false, cards: [], href: boundHref }, 5, "fixture").status, "markup_changed");
 });
 
+// CONTRACT_05 review (round 2), the reviewer's controlled-time repro pinned
+// as a regression: with a budget shorter than the 10 s wait window, the wait
+// deadline IS the operation deadline. An evaluate that returns exactly on
+// that boundary must not publish its classification — the stage budget is
+// spent, the outcome is timeout. Deterministic: setTimeout never fires early,
+// so the evaluate resolves at or after the deadline on every path.
+test("G04 evaluate returning exactly at the operation deadline ends in timeout, not a published classification (round-2 review)", async () => {
+  const budget = 1200;
+  const deadline = Date.now() + budget;
+  const { browser, base } = setup({}, {});
+  // Delay the FIRST page read so it returns exactly at the operation
+  // deadline (the wait deadline is the same moment: budget < 10 s window).
+  const innerOpen = base.openTab;
+  let firstRead = true;
+  base.openTab = async (task, options) => {
+    const opened = await innerOpen(task, options);
+    if (opened.ok) {
+      const tab = browser.tab(opened.record.name);
+      const inner = tab.evaluate;
+      tab.evaluate = async (fn, ...args) => {
+        if (fn.name === "extractGoogleDocument" && firstRead) {
+          firstRead = false;
+          await new Promise((resolve) =>
+            setTimeout(resolve, Math.max(0, deadline - Date.now())),
+          );
+        }
+        return inner(fn, ...args);
+      };
+    }
+    return opened;
+  };
+  const task = createTask({ id: "t_0000000000000309", config: { engineMode: "google" }, limits: LIMITS, createdAtMs: Date.now() });
+  const result = await createGoogleAdapter().search({
+    task, browser, browserAdapter: base, query: "fixture", limit: 3,
+    remainingMs: budget, deadlineAtMs: deadline,
+  });
+  assert.equal(result.status, "timeout", "a classification produced on the boundary is not published");
+  assert.equal(task.browser.tabs.size, 0, "owned tab was cleaned up");
+});
+
 test("G01 consent: unambiguous reject-all clicked once, then SERP; accept-only pauses without any click", async () => {
   let consentVisible = true;
   let clickCount = 0;

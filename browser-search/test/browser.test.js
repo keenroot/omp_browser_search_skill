@@ -378,6 +378,27 @@ test("B04 a navigation timeout is finite and closes the owned tab", async () => 
   assert.equal(fake.calls.close, 1);
 });
 
+// CONTRACT_05 review C05-R4 (round 2): the hang is in the first
+// request-log read of the shared transition (inside navigate), not in a
+// caller-side log read. The transition must still end with a finite
+// timeout inside the budget and the owned tab must be closed.
+test("B04 a hung first request-log read inside navigate is a finite timeout and closes the owned tab (C05-R4)", async () => {
+  const fake = createFakeBrowser();
+  const adapter = adapterFor(fake);
+  const task = makeTask();
+  fake.state.requestsHang = true;
+  fake.state.requestsHangFrom = 1; // the post-goto log read (call 1) hangs
+  const started = Date.now();
+  const result = await openExample(adapter, task, { timeoutMs: 1500 });
+  const elapsed = Date.now() - started;
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "timeout");
+  assert.equal(result.timeout, true);
+  assert.ok(elapsed >= 1300, `the wait runs to the budget boundary: ${elapsed}ms`);
+  assert.ok(elapsed < 5000, `finite outcome, no unbounded wait: ${elapsed}ms`);
+  assert.equal(task.browser.tabs.size, 0, "the owned tab is closed");
+});
+
 test("B07 browser work is not started with less than one second left", async () => {
   const fake = createFakeBrowser();
   const adapter = adapterFor(fake);

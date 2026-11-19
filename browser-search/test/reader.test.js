@@ -239,14 +239,15 @@ function makeDocument(body, { title = "", contentType = "text/html" } = {}) {
 }
 
 // Runs the production extractor against a stub document and restores globals.
-function runExtractor(body, documentOverrides = {}) {
+function runExtractor(body, overrides = {}) {
+  const { locationHref = "https://fixture.test/page", ...documentOverrides } = overrides;
   const previous = {
     document: globalThis.document,
     location: globalThis.location,
     performance: globalThis.performance,
   };
   globalThis.document = makeDocument(body, documentOverrides);
-  globalThis.location = { href: "https://fixture.test/page" };
+  globalThis.location = { href: locationHref };
   globalThis.performance = { timeOrigin: 1 };
   try {
     return extractReaderDocument();
@@ -352,6 +353,43 @@ test("R01 extractor: excluded descendants never enter paragraph text at any dept
   assert.equal(page.text.includes("ARIA_HIDDEN_MARKER"), false, "aria-hidden text excluded at depth");
   assert.match(page.text, /Intro with inline markup that must stay joined in one paragraph/);
   assert.match(page.text, /The visible words around both markers must survive extraction intact/);
+});
+
+test("R01 extractor: word and punctuation joins across inline markup are not altered (C05-R2)", () => {
+  const page = runExtractor(
+    makeDomNode("body", {
+      children: [
+        makeDomNode("article", {
+          children: [
+            makeDomNode("p", {
+              children: [
+                "Read ",
+                makeDomNode("strong", { text: "Node" }),
+                ".js and @",
+                makeDomNode("span", { text: "scope" }),
+                "/pkg with the package manager. The sentence continues with enough padding text to keep the article region comfortably above the extraction threshold.",
+              ],
+            }),
+            makeDomNode("p", {
+              children: [
+                "Compact",
+                makeDomNode("b", { text: "join" }),
+                " without source whitespace keeps a single word boundary. More padding text follows so the paragraph and the article stay deterministically above the extraction threshold.",
+              ],
+            }),
+          ],
+        }),
+      ],
+    }),
+  );
+  assert.equal(page.method, "article");
+  assert.ok(
+    page.text.includes("Read Node.js and @scope/pkg"),
+    `punctuation joins survive inline exclusion: ${JSON.stringify(page.text.slice(0, 120))}`,
+  );
+  assert.equal(page.text.includes("Node .js"), false, "no invented space before punctuation");
+  assert.equal(page.text.includes("@ scope"), false, "no invented space before a slash path");
+  assert.ok(page.text.includes("Compact join"), "word boundaries without source whitespace stay single");
 });
 
 test("R01 extractor: thin article falls through to rich main; menu-only yields no method", () => {
@@ -774,6 +812,56 @@ test("R04 probe: an over-limit engine reference is rejected before any browser c
   await facade.close({ taskId: search.taskId });
 });
 
+test("R04 extractor: an over-limit DOM address is reported, never truncated (C05-R3)", () => {
+  const body = makeDomNode("body", {
+    children: [
+      makeDomNode("article", {
+        children: [
+          makeDomNode("p", { text: "First paragraph with padding text long enough to keep the region above the threshold for the address test below." }),
+          makeDomNode("p", { text: "Second paragraph with more padding text so the fixture is deterministic and the extraction method is the article region." }),
+        ],
+      }),
+    ],
+  });
+  // 20 + 2113 = 2133 chars, as in the reviewer's history.replaceState repro.
+  const longHref = `https://example.org/${"a".repeat(2113)}`;
+  const over = runExtractor(body, { locationHref: longHref });
+  assert.equal(over.href, "", "an over-limit address is never truncated and returned");
+  assert.equal(over.hrefOverflow, true);
+  // Exactly at the limit the address is exact and not flagged.
+  const atLimitHref = `https://example.org/${"b".repeat(2028)}`;
+  assert.equal(atLimitHref.length, 2048);
+  const atLimit = runExtractor(body, { locationHref: atLimitHref });
+  assert.equal(atLimit.href, atLimitHref);
+  assert.equal(atLimit.hrefOverflow, false);
+  // A normal short address is unchanged.
+  const short = runExtractor(body, { locationHref: "https://example.org/article" });
+  assert.equal(short.href, "https://example.org/article");
+  assert.equal(short.hrefOverflow, false);
+});
+
+test("R04 read: an over-limit DOM address after load is diagnostic, never a truncated observedUrl (C05-R3)", async () => {
+  // The page loads at the short source URL, then changes its own address
+  // (history.replaceState) to a 2133-char address of the same host. The
+  // 2048-char prefix of that address was never the page's address.
+  const overHref = `https://example.org/one/${"c".repeat(2113)}`;
+  const { facade, calls, browser } = setup(
+    null,
+    { href: overHref, hrefOverflow: true },
+  );
+  const search = await facade.search({ query: "fixture" });
+  const read = await facade.read({ taskId: search.taskId, sourceId: search.results[0].sourceId });
+  assert.equal(read.status, "failed");
+  assert.equal(read.contentStatus, "navigation_error");
+  assert.equal(read.error.code, "navigation_error");
+  assert.equal(read.observedUrl, null, "the truncated prefix is neither published nor used");
+  assert.equal(read.text, "", "content past an unverifiable address is not published");
+  assert.equal(read.requestedUrl, "https://example.org/one", "provenance of the requested address kept");
+  assert.equal(calls.goto, 1, "only the original navigation");
+  assert.equal((await browser.tabs()).length, 0);
+  await facade.close({ taskId: search.taskId });
+});
+
 // ---------------------------------------------------------------------------
 // R05 — blocking pages are never contentStatus ok
 // ---------------------------------------------------------------------------
@@ -1130,6 +1218,45 @@ test("R06 a hung request log ends open with a finite timeout, no text, own tab c
   state.hungRequestsResolve();
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(result.contentStatus, "timeout", "the late log answer is discarded");
+  assert.equal(result.text, "");
+});
+
+// C05-R4 (round 2): the hang is in the FIRST request-log read — inside the
+// shared browser adapter's navigate, not in the reader's own log read. The
+// adapter must still return a finite timeout inside the budget and the
+// reader must end with provenance, no text, and its tab closed.
+test("R06 a hung first request-log read inside navigate ends open with a finite timeout (C05-R4)", async () => {
+  const { browser, state } = createFakeBrowser();
+  state.page = { ...articlePage() };
+  state.requestsOnGoto = [
+    { url: "https://example.org/one", resourceType: "document", status: 200 },
+  ];
+  state.requestsHang = true;
+  state.requestsHangFrom = 1; // the adapter's own navigate log read hangs
+  const browserAdapter = createBrowserAdapter({ browser, headedDefault: false });
+  const reader = createReaderAdapter({ emptyWaitMs: 50 });
+  const task = makeDirectTask("t_r04bopen000001");
+  const started = Date.now();
+  const result = await reader.open({
+    task,
+    browser,
+    browserAdapter,
+    ...DIRECT_CTX,
+    remainingMs: 1100,
+    deadlineAtMs: started + 1100,
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(result.contentStatus, "timeout");
+  assert.equal(result.requestedUrl, "https://example.org/one", "provenance kept");
+  assert.equal(result.observedUrl, null, "no address is published for a read that never settled");
+  assert.equal(result.text, "", "no content past the deadline");
+  assert.ok(elapsed >= 900, `the wait runs to the budget boundary: ${elapsed}ms`);
+  assert.ok(elapsed < 5000, `finite outcome, no unbounded wait: ${elapsed}ms`);
+  assert.equal((await browser.tabs()).length, 0, "the own tab is closed");
+  // A late answer from the log must not resurrect the read.
+  state.hungRequestsResolve();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(result.contentStatus, "timeout");
   assert.equal(result.text, "");
 });
 

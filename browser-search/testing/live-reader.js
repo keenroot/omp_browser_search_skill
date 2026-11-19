@@ -147,8 +147,15 @@ export async function runReaderFixtures({ browser }) {
         "ordinary inline markup stays in the paragraph (C05-R2)");
       assert(outcome.text.includes("survive extraction intact") === true,
         "text around excluded descendants survives (C05-R2)");
+      assert(outcome.text.includes("Read Node.js and @scope/pkg") === true,
+        "punctuation joins across inline markup are not altered (C05-R2)");
+      assert(outcome.text.includes("Node .js") === false,
+        "no invented space before punctuation (C05-R2)");
+      assert(outcome.text.includes("@ scope") === false,
+        "no invented space before a slash path (C05-R2)");
       output[name].inlineMarkersExcluded = true;
       output[name].inlineMarkupKept = true;
+      output[name].inlineJoinsKept = true;
     }
     if (name === "pdf") {
       assert(page.contentType === "application/pdf", "contentType gate sees the routed content type");

@@ -1,18 +1,18 @@
 # STATE — OMP browser-search
 
-Обновлено: 2026-11-19. CONTRACT_05 реализован, замечания ревью C05-R1–R4 исправлены, ожидает повторного ревью (первое ревью: `05-review.md`, коммит `668dbcd8f7f82d0eb2d1c43abb8a8a0d611495a0`). Контракт 06 не начат.
+Обновлено: 2026-11-19. CONTRACT_05: повторное ревью (`05-review.md` по `5a48efed145283d9fa477fd74291949f39d8632b`) — C05-R1 CLOSED, остатки C05-R2/R3/R4 исправлены, ожидает повторного ревью. Контракт 06 не начат.
 
 ## Текущий результат
 
-- 05: **IMPLEMENTER PASS** — все четыре замечания ревью C05-R1–R4 исправлены (раздел «Исправления по ревью» в `05-reader.md`); повторное ревью не проводилось.
-- C05-R1: HTTP-ошибки (любой ≥400), error-title (в т.ч. при 200) и login-стены в основном содержимом проверяются до порога статьи; новый сигнал `hasContentLoginForm` (password-форма вне nav/header/footer/aside → `access_required`); форма в навигации полноценную статью не блокирует.
-- C05-R2: рекурсивный `renderedText` — исключения (form-контролы, non-content, `aria-hidden`, скрытые поддерева) применяются на любой глубине; инлайн-разметка в абзаце сохраняется.
-- C05-R3: `destinationUrl` передаётся целиком (транспортный верх 65536 ≫ `urlMaxChars` 2048); probe — внутреннее поле `probeHref` (полный href, не публикуется) и `assessUrl` ссылки-обёртки и назначения до любой навигации; за-пределы URL остаётся неразрешимым (0 браузерных вызовов, навигация по обрезанному адресу исключена).
-- C05-R4: чтение request log в `open`/`resume` ограничено остатком stage-бюджета (`deadlineCall` + повторная проверка); по дедлайну конечный `timeout`, контент за дедлайном не публикуется, своя вкладка закрыта.
-- R00/R03 подтверждены свидетельствами IMPLEMENTER: чтение результата DDG `nodejs.org/api/all.html` и следующий фрагмент по курсору. Google в прогоне `markup_changed`. Независимый live-прогон REVIEWER — NOT_RUN; повторный live-поиск для исправлений ревью по требованию REVIEWER не требовался (все дефекты воспроизведены offline).
-- Unit: **113/113 PASS** (82 прежних + 31 reader, включая 10 тестов по C05-R1–R4). Лог: `evidence/05-tests.txt` (пересохранён после исправлений).
-- Evidence: `evidence/05-live.json` (live, fingerprint-редакция, pre-review), `evidence/05-fixtures.json` (ревизия post-review C05-R1..R4: 15 browser-level fixture-кейсов, включая error-404-long/soft-error/login-long/inline-excluded, + redirect-перепроверка 02 с `destinationUrl`-целиком), `evidence/05-tests.txt`. Запросы/токены не публикуются.
-- Следующий шаг — повторное ревью 05 (должно явно закрыть C05-R1–R4 проверкой затронутых веток). CONTRACT_06_ORCHESTRATION по отдельному назначению.
+- 05: **IMPLEMENTER PASS (круг 2)** — C05-R2 (пробелы на стыках инлайн-разметки), C05-R3 (обрезанный `observedUrl` при смене адреса страницы после загрузки), C05-R4 (зависший **первый** `tab.requests()` в общем `navigate()`) исправлены; плюс унаследованный сбой границы дедлайна Google (`src/google.js`). Подробности — раздел «Исправления по ревью» в `05-reader.md` (круги 1 и 2).
+- C05-R2 (остаток): `joinSegment` — пробел только на реальной границе слов (буква/цифра с обеих сторон); `Node.js`/`@scope/pkg` не искажаются; пробелы источника и пунктуация сохраняются.
+- C05-R3 (остаток): экстрактор отдаёт точный DOM-адрес при ≤2048 cp, иначе `""` + `hrefOverflow: true`; reader (после навигации и при resume) → диагностический `navigation_error`, `observedUrl: null`, текст не публикуется — префикс 2048 ни публикуется, ни используется.
+- C05-R4 (остаток): все операции с request log внутри `navigate()` (подготовка журнала с fallback, первый запрос после goto) ограничены `withTimeout` от бюджета перехода; зависание → конечный `timeout`, `openTab` закрывает вкладку.
+- Граница Google (унаследованная): при совпадении wait deadline с deadline операции (бюджет < 10 s) классификация, полученная ровно на границе, не публикуется → `timeout`; зафиксирована детерминированным G04-тестом (на старом коде тот же тест даёт `markup_changed`, проверено временным откатом).
+- R00/R03 подтверждены свидетельствами IMPLEMENTER: чтение результата DDG `nodejs.org/api/all.html` и следующий фрагмент по курсору. Google в прогоне `markup_changed`. Независимый live-прогон REVIEWER — NOT_RUN; повторный live-поиск не требовался (круг 1: освобождение REVIEWER; круг 2: «достаточно локальных сценариев и затронутых Chromium fixtures»).
+- Unit REVIEWER (до исправлений круга 2): 31/31 reader PASS, первый полный прогон 112/113 (G04 упал, изолированно прошёл). **Unit IMPLEMENTER после исправлений: 119/119 PASS** (82 прежних + 35 reader + 1 browser + 1 google; из них 6 тестов второго круга: R2b join, R3b extractor, R3b reader, R4b reader, B04 hung-first-log, G04 boundary). Лог: `evidence/05-tests.txt`.
+- Evidence: `evidence/05-live.json` (live, fingerprint-редакция, pre-review), `evidence/05-fixtures.json` (ревизия post-review round 2: 15 browser-level fixture-кейсов, включая join-ассерты inline-excluded (новый абзац INLINE-D), + redirect-перепроверка 02), `evidence/05-tests.txt`. Запросы/токены не публикуются.
+- Следующий шаг — повторное ревью 05 (должно явно закрыть остатки C05-R2/R3/R4 и границу Google). Контракт 06 зависит от принятия 05.
 
 ## Принятые зависимости
 
@@ -31,6 +31,12 @@
   - `probeHref` — внутреннее поле источника (`probeHrefOf` в `src/url_policy.js`, перенос в `src/normalize.js`, передача в `src/facade.js`); `publicResult` его не публикует; `diagnosticHref` (≤500) — только отображение.
   - Request log: `deadlineCall(…, remaining())` + повторная проверка бюджета, конечный `timeout`, `finally` закрывает только свой слот (open и resume).
   - `testing/fake-browser.js` (additive): `requestsHang`/`requestsHangFrom`/поздний resolve, `requestsOnGotoQueue`, `calls.requests`.
+- Изменения после повторного ревью (круг 2, см. «Исправления по ревью» в `05-reader.md`):
+  - C05-R2: `joinSegment` — пробел на стыке сегментов только при букве/цифре с обеих сторон (`[\p{L}\p{N}]`); пунктуация и пробелы источника сохраняются; фикстура `inline-excluded` дополнена абзацем INLINE-D с точными ассертами.
+  - C05-R3: экстрактор — точный DOM-адрес при ≤2048 cp, иначе `href: ""` + `hrefOverflow: true`; `extractSettled` и `resumeSource` при `hrefOverflow` → диагностический `navigation_error`, `observedUrl: null`, без текста.
+  - C05-R4: `src/browser.js` — подготовка журнала (clearRequests/requests + fallback) и первый `requests()` после goto в `navigate()` ограничены `withTimeout` от бюджета перехода; зависание → конечный `timeout`, слот закрывается.
+  - `src/google.js` (этап 04): классификация на границе wait deadline при `remaining() <= 0` не публикуется → `timeout`.
+  - Новые тесты: R2b join (reader), R3b extractor/reader, R4b reader, B04 (browser), G04 boundary (google).
 - `src/reader.js`: `createReaderAdapter({emptyWaitMs?})` → `{open(ctx), resume(ctx)}`; closure-free `extractReaderDocument` (кандидаты `article → main → [role=main] → [role=article] → [itemprop=articleBody] → body`; инлайн-разметка в одном абзаце (рекурсивно собранный `renderedText`); script/style/form/iframe никогда в тексте; nav/header/footer/aside всегда исключены; скрытые поддерева — `aria-hidden`/`checkVisibility()===false` — пропущены; лимиты 24000/500 абзацев/8000 cp); host-`classifyReaderDocument`: нет body → `extraction_error`, не-HTML → `unsupported_content`, challenge → `needs_user_action`/`source_challenge`, consent → `needs_user_action`/`source_consent`, paywall (маркер/фраза в первых 1000 cp) → `access_required` без обхода, 401 → `access_required`, 403/429 → `blocked`, прочие ≥400 → `empty`, `errorTitle` → `empty`, `hasContentLoginForm` → `access_required`, порог статьи (≥2 абзаца и ≥300 cp) → `ok`, login-форма при тонкой странице → `access_required`, иначе → `empty`.
 - До навигации: URL с неподдерживаемым расширением → `unsupported_content` без открытия; после загрузки — contentType-gate. Тонкий контент 2xx/304/null — перечитывание 250 мс до `emptyWaitMs` (default 5000 мс); 4xx/login-стены терминальны сразу.
 - Probe unresolved `/goto`: слот `read:probe` на хостах движка (Google: `google.com`/`www.google.com`/`consent.google.com`; DDG: `duckduckgo.com`/`www.duckduckgo.com`); относительный href от base движка; абсолютный href вне хостов движки — без навигации; blocked redirect → назначение из `destinationUrl` (новое, `src/browser.js`, передаётся целиком; ссылка-обёртка и назначение обязаны целиком пройти `assessUrl` до любой навигации — за пределом остаётся неразрешимо) + проверка хоста; неразрешимо → `navigation_error` с `requestedUrl: null`.
@@ -43,7 +49,7 @@
 
 - OMP JS Eval, `reset:true`: `%load <repo>/browser-search/bootstrap.js` → `{"ok":true,"lib":"05.0","schemaVersion":1,"capabilities":["core","browser"],"note":"DuckDuckGo, Google and reader installed"}`; своих вкладок 0.
 - API: `search`, `read` (включая cursor), `resume` (паузы поиска и чтения), `close`. Подробности: `browser-search/references/interface.md`.
-- Unit из workspace: `node --test --test-isolation=none browser-search/test/*.test.js` → 113/113 PASS.
+- Unit из workspace: `node --test --test-isolation=none browser-search/test/*.test.js` → 119/119 PASS (после исправлений круга 2; лог `evidence/05-tests.txt`).
 - Fixtures в свежем OMP Eval: `const m = await import(".../browser-search/testing/live-reader.js"); await m.runReaderFixtures({browser}); await m.runReaderRedirectChecks({browser});` — реальных поисковых запросов не делает.
 - Live: `await m.runReaderLive({browser, query, limitPerEngine})` — ровно один поиск на контракт; при `needs_user_action` возвращает `api` для явного resume (никаких автоповторов).
 

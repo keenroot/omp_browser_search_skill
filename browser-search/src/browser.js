@@ -428,19 +428,38 @@ export function createBrowserAdapter(options = {}) {
       };
     }
     const tab = browser.tab(record.name);
+    // CONTRACT_05 review C05-R4: every request-log operation inside the
+    // shared transition is bounded by the navigation budget (timeoutMs is
+    // the stage-remaining time, clamped by openTab). A log that does not
+    // answer ends the transition with a finite timeout — it never holds the
+    // tab past the budget.
+    const navDeadline = Date.now() + Math.max(0, timeoutMs);
+    const navRemaining = () => Math.max(0, navDeadline - Date.now());
     // Request history must describe this navigation, not an earlier one.
     let requestBaseline = 0;
     try {
       if (typeof tab.clearRequests === "function") {
-        await tab.clearRequests();
+        await withTimeout(tab.clearRequests(), navRemaining(), "request log preparation");
       } else {
-        requestBaseline = (await tab.requests()).length;
+        requestBaseline = (await withTimeout(tab.requests(), navRemaining(), "request log preparation")).length;
       }
-    } catch {
+    } catch (cause) {
+      let fallbackTimedOut = false;
       try {
-        requestBaseline = (await tab.requests()).length;
-      } catch {
-        requestBaseline = 0;
+        requestBaseline = (await withTimeout(tab.requests(), navRemaining(), "request log preparation")).length;
+      } catch (cause2) {
+        fallbackTimedOut = isTimeout(cause) || isTimeout(cause2);
+        if (!fallbackTimedOut) {
+          requestBaseline = 0;
+        }
+      }
+      if (fallbackTimedOut) {
+        return {
+          ok: false,
+          code: "timeout",
+          timeout: true,
+          error: makeError("timeout", "request log preparation timed out"),
+        };
       }
     }
     let navError = null;
@@ -470,15 +489,31 @@ export function createBrowserAdapter(options = {}) {
     }
 
     // Let the request log settle; a blocked redirect is already recorded.
-    await sleep(120);
+    await sleep(Math.min(120, navRemaining()));
+    if (navRemaining() <= 0) {
+      return {
+        ok: false,
+        code: "timeout",
+        timeout: true,
+        error: makeError("timeout", "request log read timed out"),
+      };
+    }
 
     let requests = [];
     try {
-      requests = await tab.requests();
+      requests = await withTimeout(tab.requests(), navRemaining(), "request log read");
       if (requestBaseline > 0) {
         requests = requests.slice(requestBaseline);
       }
     } catch (cause) {
+      if (isTimeout(cause)) {
+        return {
+          ok: false,
+          code: "timeout",
+          timeout: true,
+          error: makeError("timeout", "request log read timed out"),
+        };
+      }
       return {
         ok: false,
         code: CODES.RUNTIME_ERROR,

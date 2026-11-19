@@ -452,7 +452,13 @@ export function createGoogleAdapter() {
         if (outcome.status === "ok") return outcome;
         // Zero rows may be transient (async rendering); confirm at the
         // bounded wait deadline before declaring empty or markup_changed.
-        if (Date.now() >= waitDeadline) return outcome;
+        // When the wait deadline is the operation deadline (waitDeadline =
+        // min(deadline, now + 10s)), a classification produced exactly on
+        // the boundary is not published: the stage budget is spent and the
+        // outcome is timeout (CONTRACT_05 review, google boundary).
+        if (Date.now() >= waitDeadline) {
+          return remaining() <= 0 ? failure("timeout") : outcome;
+        }
         await sleep(Math.min(250, Math.max(0, waitDeadline - Date.now())));
       }
     } catch (cause) {

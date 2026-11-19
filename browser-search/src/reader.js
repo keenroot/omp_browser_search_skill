@@ -214,6 +214,21 @@ export function extractReaderDocument() {
       }
     }
 
+    // Segments are joined exactly as rendered: a space is added only at a
+    // real word boundary (letter/digit on both sides). Punctuation joins
+    // ("Node" + ".js", "@scope" + "/pkg") and the text nodes' own
+    // whitespace are preserved, so excluding a neighbour never alters names
+    // or documentation fragments.
+    const WORD_CHAR = /[\p{L}\p{N}]/u;
+    function joinSegment(acc, seg) {
+      if (acc === "" || seg === "") {
+        return acc + seg;
+      }
+      const tail = Array.from(acc).pop();
+      const head = Array.from(seg)[0];
+      return WORD_CHAR.test(tail) && WORD_CHAR.test(head) ? `${acc} ${seg}` : acc + seg;
+    }
+
     function renderedText(el) {
       let out = "";
       const kids = el.childNodes;
@@ -222,7 +237,7 @@ export function extractReaderDocument() {
       }
       for (const child of kids) {
         if (child.nodeType === 3) {
-          out += String(child.nodeValue ?? "") + " ";
+          out = joinSegment(out, String(child.nodeValue ?? ""));
           continue;
         }
         if (child.nodeType !== 1) {
@@ -231,7 +246,7 @@ export function extractReaderDocument() {
         if (skipSubtree(child)) {
           continue;
         }
-        out += renderedText(child) + " ";
+        out = joinSegment(out, renderedText(child));
       }
       return out;
     }
@@ -260,7 +275,7 @@ export function extractReaderDocument() {
           return;
         }
         if (child.nodeType === 3) {
-          buffer += String(child.nodeValue ?? "") + " ";
+          buffer = joinSegment(buffer, String(child.nodeValue ?? ""));
           continue;
         }
         if (child.nodeType !== 1) {
@@ -277,7 +292,7 @@ export function extractReaderDocument() {
           }
           walk(child);
         } else {
-          buffer += renderedText(child) + " ";
+          buffer = joinSegment(buffer, renderedText(child));
         }
       }
       if (buffer !== "") {
@@ -353,8 +368,22 @@ export function extractReaderDocument() {
     text = "";
   }
 
+  let href = "";
+  let hrefOverflow = false;
+  try {
+    const rawHref = String(location.href ?? "");
+    hrefOverflow = Array.from(rawHref).length > 2048;
+    href = hrefOverflow ? "" : rawHref;
+  } catch {
+    href = "";
+  }
+
   return {
-    href: bounded(location.href, 2048),
+    // The exact DOM address when it fits the URL limit. An over-limit
+    // address (written by history.replaceState after the load) is reported
+    // via hrefOverflow, never truncated into an address the page never had.
+    href,
+    hrefOverflow,
     title: bounded(document.title || "", 300),
     readyState: String(document.readyState || ""),
     timeOrigin: Number(performance.timeOrigin) || 0,
@@ -659,6 +688,20 @@ export function createReaderAdapter(options = {}) {
           requestedUrl: targetUrl,
           observedUrl: record.url ?? null,
           error: makeError("extraction_error", "the page read returned no DOM snapshot"),
+        });
+      }
+      if (page.hrefOverflow === true) {
+        // The page changed its own address to a value beyond the URL limit
+        // after the load (e.g. history.replaceState). Its prefix was never
+        // the page's address: it is neither published as observedUrl nor
+        // used for anything — the read ends diagnostic.
+        return outcome("navigation_error", {
+          requestedUrl: targetUrl,
+          observedUrl: null,
+          error: makeError(
+            "navigation_error",
+            "the page address exceeds the URL limit and cannot be verified",
+          ),
         });
       }
       if (status === null) {
@@ -992,6 +1035,18 @@ export function createReaderAdapter(options = {}) {
           requestedUrl,
           observedUrl: record.url ?? null,
           error: makeError("extraction_error", "the page re-read returned no DOM snapshot"),
+        });
+      }
+      if (page.hrefOverflow === true) {
+        // Same rule as after navigation: an over-limit DOM address is
+        // reported, never published or matched as a truncated prefix.
+        return outcome("navigation_error", {
+          requestedUrl,
+          observedUrl: null,
+          error: makeError(
+            "navigation_error",
+            "the page address exceeds the URL limit and cannot be verified",
+          ),
         });
       }
       const href = typeof page.href === "string" ? page.href : "";
