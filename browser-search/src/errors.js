@@ -7,9 +7,11 @@ import { collapseSingleLine, truncateText } from "./text.js";
 // are internal data. Two layers:
 // 1. Boundary rule (primary): exception text is replaced by a controlled
 //    fallback at every catch site via `exceptionText` — only errors the
-//    library itself created (a known code + controlled message) pass their
-//    text. Runtime exception text is never published verbatim; its path
-//    shapes cannot be recognized exhaustively.
+//    library itself created carry the private origin marker (makeError) and
+//    pass their (already sanitized) text. Runtime exception text is never
+//    published verbatim: a runtime exception may carry any code (including
+//    a library code such as runtime_error) and any message, so trust is by
+//    provenance, not by code match (C06-R2 round 5).
 // 2. Sanitizer (defense in depth): makeError replaces a message wholesale
 //    with the controlled description "runtime error" when it detects an
 //    internal path, URI, or stack frame. Controlled project diagnostics
@@ -137,25 +139,29 @@ export function isUrlStatus(value) {
   return URL_STATUS_VALUES.has(value);
 }
 
+// Origin marker for errors created by the library itself (C06-R2 round 5).
+// A plain Symbol is module-private: nothing outside errors.js can set or
+// read it, and objects from the OMP browser kernel or a page never carry
+// it. Trust is therefore determined by provenance, not by a code value a
+// runtime exception may happen to carry (e.g. code "runtime_error").
+const LIBRARY_ERROR = Symbol("ompBrowserSearch.libraryError");
+
 export function makeError(code, message) {
   const boundedMessage = truncateText(sanitizeDiagnosticText(message), LIMITS.errorMessageMaxChars);
   const boundedCode = truncateText(collapseSingleLine(String(code)), LIMITS.errorCodeMaxChars);
   const safeCode = boundedCode.text || "error";
-  return { code: safeCode, message: boundedMessage.text || safeCode };
+  return { code: safeCode, message: boundedMessage.text || safeCode, [LIBRARY_ERROR]: true };
 }
 
-// Codes the library itself issues through makeError. An error object with a
-// known code and a string message is a controlled diagnostic the project
-// formed itself (e.g. a blocked redirect destination); anything else
-// caught from a runtime is untrusted exception text (C06-R2 round 4).
-const LIBRARY_ERROR_CODES = new Set(Object.values(CODES));
-
+// Trust by origin: only objects the library created through makeError carry
+// the private marker. A caught runtime exception may have any shape —
+// including a "code" property that matches a library code — and is
+// untrusted regardless (C06-R2 rounds 4–5).
 export function isLibraryError(value) {
   return (
     value !== null &&
     typeof value === "object" &&
-    typeof value.code === "string" &&
-    LIBRARY_ERROR_CODES.has(value.code) &&
+    value[LIBRARY_ERROR] === true &&
     typeof value.message === "string"
   );
 }

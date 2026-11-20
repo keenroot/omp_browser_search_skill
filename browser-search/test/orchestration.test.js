@@ -1082,8 +1082,17 @@ test("C06-R2 a goto exception does not leak stack lines or internal paths", asyn
     ),
     "navigation failed",
   );
-  // Only errors the library itself created (a known code + controlled
-  // message) pass their text through the boundary.
+  // The round-5 review's exact shape: a browser exception that already
+  // carries a library code — trust is by origin, not by code match.
+  assert.equal(
+    exceptionText(
+      Object.assign(new Error("Runtime exception in src/reader.js:8:1"), { code: "runtime_error" }),
+      "navigation failed",
+    ),
+    "navigation failed",
+  );
+  // Only errors the library itself created (private origin marker,
+  // controlled message) pass their text through the boundary.
   const controlled = makeError(
     "navigation_blocked",
     "redirect destination http://127.0.0.1:1 was blocked before delivery",
@@ -1140,14 +1149,36 @@ test("C06-R2 a goto exception does not leak stack lines or internal paths", asyn
       new Error("Runtime exception in C:\\Private Project\\reader.js:8:1"),
       ["Private Project", "reader.js:8:1"],
     ],
+    // The round-5 review's exact shape: the thrown browser exception already
+    // carries the library code runtime_error.
+    [
+      Object.assign(new Error("Runtime exception in src/reader.js:8:1"), { code: "runtime_error" }),
+      ["src/reader.js", "reader.js:8:1"],
+    ],
   ];
-  for (const [cause, banned] of cases) {
+  // The per-task source-open budget (LIMITS.sourceOpenAttemptsPerTask) is
+  // exhausted by the first six failed reads; a second search opens a fresh
+  // task with a fresh budget for the remaining cases.
+  let taskId = found.taskId;
+  let source = sources[0];
+  for (let i = 0; i < cases.length; i++) {
+    const [cause, banned] = cases[i];
+    if (i === LIMITS.sourceOpenAttemptsPerTask) {
+      // The facade allows one active task at a time; close the first one
+      // (its failed reads released nothing that close could not release).
+      const closed = await s.facade.close({ taskId });
+      assert.equal(closed.status, "ok");
+      const found2 = await s.facade.search({ query: "goto error query 2" });
+      assert.equal(found2.status, "ok");
+      taskId = found2.taskId;
+      source = found2.results.filter((r) => r.urlStatus === "direct")[0];
+    }
     s.state.gotoError = cause;
-    const read = await s.facade.read({ taskId: found.taskId, sourceId: sources[0].sourceId });
+    const read = await s.facade.read({ taskId, sourceId: source.sourceId });
     assert.equal(read.status, "failed");
     assert.ok(read.error, "the failure carries an error");
     assert.equal(read.error.code, "runtime_error");
-    assert.equal(read.requestedUrl, sources[0].url, "provenance (requestedUrl) is preserved");
+    assert.equal(read.requestedUrl, source.url, "provenance (requestedUrl) is preserved");
     assert.ok(Array.from(read.error.message).length > 0, "a safe diagnostic remains");
     assert.ok(Array.from(read.error.message).length <= LIMITS.errorMessageMaxChars);
     const json = JSON.stringify(read);
