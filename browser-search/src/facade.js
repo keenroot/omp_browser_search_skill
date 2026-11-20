@@ -1135,7 +1135,12 @@ export function createFacade(options = {}) {
 
   function markPendingFailed(task, operation, code, message) {
     task.pending = null;
-    task.status = "active";
+    // An error handler must never reactivate a closed task (C06-R1): a
+    // public close that returned before this branch keeps the status, and
+    // finalize reports the late outcome as cancelled.
+    if (task.status !== "closed") {
+      task.status = "active";
+    }
     transitionOperation(operation, "done");
     operation.pendingSlot = null;
     operation.resumeState = null;
@@ -1265,6 +1270,15 @@ export function createFacade(options = {}) {
       raw = { contentStatus: CONTENT_STATUS.NAVIGATION_ERROR };
     }
 
+    if (task.status === "closed") {
+      // Cancellation takes priority over the budget branch after the
+      // asynchronous reader: a public close that returned while the reader
+      // resume was running wins even when the budget also expired (C06-R1).
+      return finalize(task, operation, startedAtMs, RESULT_STATUS.CANCELLED, {
+        error: makeError(CODES.CANCELLED, "task was closed"),
+      });
+    }
+
     if (remainingOperationMs(task, startedAtMs) <= 0) {
       markPendingFailed(
         task,
@@ -1279,14 +1293,6 @@ export function createFacade(options = {}) {
           CONTENT_STATUS.BUDGET_EXHAUSTED,
           resumeState.requestedUrl,
         ),
-      });
-    }
-
-    if (task.status === "closed") {
-      // A public close that returned while the reader resume was running
-      // must not reactivate the task or store a late snapshot (C06-R1).
-      return finalize(task, operation, startedAtMs, RESULT_STATUS.CANCELLED, {
-        error: makeError(CODES.CANCELLED, "task was closed"),
       });
     }
 

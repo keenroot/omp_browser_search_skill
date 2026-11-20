@@ -32,13 +32,17 @@ export function sanitizeDiagnosticText(value) {
   if (collapsed === "") {
     return "";
   }
-  const compact = collapsed.replace(/\s+/gu, "");
-  const withoutUrls = compact.replace(NETWORK_URL, "");
+  // Network URLs are stripped from the space-separated line, where the \S+
+  // token stops at whitespace: an internal path that follows the URL stays
+  // detectable. Compacting first would let the URL token swallow the rest
+  // of the line, including the path (C06-R2 round 3).
+  const withoutUrls = collapsed.replace(NETWORK_URL, " ");
+  const compact = withoutUrls.replace(/\s+/gu, "");
   const internal =
-    FILE_URI.test(compact) ||
+    FILE_URI.test(collapsed) ||
     WINDOWS_PATH.test(compact) ||
-    SCHEME_PATH.test(withoutUrls) ||
-    POSIX_PATH.test(withoutUrls) ||
+    SCHEME_PATH.test(compact) ||
+    POSIX_PATH.test(compact) ||
     STACK_FRAME.test(collapsed);
   return internal ? RUNTIME_ERROR_TEXT : collapsed;
 }

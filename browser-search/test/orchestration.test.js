@@ -903,6 +903,56 @@ test("C06-R1 a late reader resume does not reactivate a closed task", async () =
   assert.ok(s.names().includes(foreignName), "the foreign tab survives the close");
 });
 
+test("C06-R1 a budget expiry after close does not reactivate a closed task", async () => {
+  const s = setupOrchestrator({
+    pages: {
+      [DDG_SLOT]: ddgPage({ cards: [card("A", "https://example.org/a")] }),
+      [GOOGLE_SLOT]: googlePage({ cards: [card("G", "https://example.org/g")] }),
+      [READ_SLOT]: readerPage({ url: "https://example.org/a", hasChallengeWidget: true, text: "" }),
+    },
+  });
+  const foreignName = "foreign-close-budget-race";
+  s.addForeignTab(foreignName, "https://example.org/foreign");
+  const ref = captureTask(s);
+  const found = await s.facade.search({ query: "budget race query" });
+  assert.equal(found.status, "ok");
+  const source = found.results.find(
+    (r) => r.urlStatus === "direct" && r.url === "https://example.org/a",
+  );
+  assert.ok(source);
+
+  const paused = await s.facade.read({ taskId: found.taskId, sourceId: source.sourceId });
+  assert.equal(paused.status, "needs_user_action");
+
+  // Resume starts (manual action done), its request-log probe is held,
+  // close returns ok, and the controlled clock moves past the task active
+  // budget before the probe is released (the review's race: budget expiry
+  // after a successful close).
+  s.pages[READ_SLOT] = readerPage({ url: "https://example.org/a" });
+  const held = holdRequestsAfterEvaluate(s, READ_SLOT);
+  const resumePromise = s.facade.resume({ taskId: found.taskId, operationId: paused.operationId });
+  await waitUntil(() => held.hit, "the held resume request-log probe");
+  const closeResult = await s.facade.close({ taskId: found.taskId });
+  assert.equal(closeResult.status, "ok");
+  s.clock.advance(190 * 1000); // past activeTaskSeconds (180) + reserve
+  held.release();
+  const out = await resumePromise;
+  assert.equal(out.status, "cancelled", "cancellation wins over the expired budget");
+  assert.equal(out.error.code, "cancelled");
+  assert.equal(out.text, undefined);
+  assert.equal(ref.task.status, "closed", "a late budget expiry does not reactivate the task");
+  assert.equal(ref.task.pending, null);
+  assert.equal(ref.task.snapshots.size, 0);
+  assert.equal(ref.task.cursors.size, 0);
+  assert.ok(s.names().includes(foreignName), "the foreign tab survives the late budget expiry");
+  // The closed task does not block a new search: the slot is free.
+  const next = await s.facade.search({ query: "next task query" });
+  assert.equal(next.status, "ok");
+  assert.notEqual(next.taskId, found.taskId, "a new task is created");
+  const nextClose = await s.facade.close({ taskId: next.taskId });
+  assert.equal(nextClose.status, "ok");
+});
+
 // ---------------------------------------------------------------------------
 // O07 — JSON volume is bounded; raw DOM and internal stacks never enter a
 // normal result.
@@ -1009,6 +1059,14 @@ test("C06-R2 a goto exception does not leak stack lines or internal paths", asyn
     sanitizeDiagnosticText("Error loading node:internal/modules/esm/loader:42:4"),
     "runtime error",
   );
+  // The round-3 review's exact shape: a network URL must not mask the
+  // internal path that follows it.
+  assert.equal(
+    sanitizeDiagnosticText(
+      "Network request https://example.org/fixture failed in /tmp/Private Project/reader.js:8:1",
+    ),
+    "runtime error",
+  );
   assert.equal(sanitizeDiagnosticText("the page has no main content text"), "the page has no main content text");
   assert.equal(sanitizeDiagnosticText("url rejected: scheme file: is not allowed"), "url rejected: scheme file: is not allowed");
 
@@ -1043,6 +1101,10 @@ test("C06-R2 a goto exception does not leak stack lines or internal paths", asyn
       new Error("Error loading node:internal/modules/esm/loader:42:4"),
       ["node:internal", "esm/loader"],
     ],
+    [
+      new Error("Network request https://example.org/fixture failed in /tmp/Private Project/reader.js:8:1"),
+      ["/tmp", "Private Project", "Project/reader.js", "reader.js:8:1"],
+    ],
   ];
   for (const [cause, banned] of cases) {
     s.state.gotoError = cause;
@@ -1050,6 +1112,7 @@ test("C06-R2 a goto exception does not leak stack lines or internal paths", asyn
     assert.equal(read.status, "failed");
     assert.ok(read.error, "the failure carries an error");
     assert.equal(read.error.code, "runtime_error");
+    assert.equal(read.requestedUrl, sources[0].url, "provenance (requestedUrl) is preserved");
     assert.ok(Array.from(read.error.message).length > 0, "a safe diagnostic remains");
     assert.ok(Array.from(read.error.message).length <= LIMITS.errorMessageMaxChars);
     const json = JSON.stringify(read);
