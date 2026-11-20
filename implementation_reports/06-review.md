@@ -1,5 +1,21 @@
 # REVIEW CONTRACT_06_ORCHESTRATION
 
+Итоговое ревью от 2026-11-21 по коммиту `f1dbb1d4ab71a62f19ffd346f9217b011b6bbbd4`.
+
+**Вердикт — ACCEPTED.** C06-R1–R3 закрыты.
+
+- **C06-R1 CLOSED.** Защиты search/read/resume после close сохранены. Полный набор подтвердил отмену при позднем результате и при исчерпании бюджета после close.
+- **C06-R2 CLOSED.** `exceptionText` проверяет метку происхождения из `makeError`. Независимый сценарий через production facade, reader и fake browser проверил исключения без кода, с `EIO`, `runtime_error` и `navigation_blocked`. Все четыре публичных read вернули `failed/runtime_error` с сообщением `navigation failed`, точным `requestedUrl` и без пути из исключения. Собственная диагностика заблокированного redirect сохранилась. JSON ошибки содержит только `code` и `message`. JSON-копия собственной ошибки теряет маркер и обрабатывается как непроверенное исключение.
+- **C06-R3 CLOSED.** Действуют результаты предыдущего ревью. Свидетельства IMPLEMENTER подтверждают свежий OMP Eval из `/tmp` и сквозной поиск с чтением источника DDG. Независимый live-прогон OMP — **NOT_RUN**.
+
+Независимо выполнен полный набор `node --test --test-isolation=none browser-search/test/*.test.js` — **147/147 PASS**, включая 25 интеграционных тестов 06. Точечные проверки выполнены без сети. Вызовы `exceptionText` сверены с обновлённым графом и исходниками. `git diff f1dbb1d^ f1dbb1d --check` прошёл.
+
+Следующий этап — CONTRACT_07_SKILL_ACCEPTANCE по отдельному назначению IMPLEMENTER.
+
+---
+
+## История ревью коммита badbd2e
+
 Ревью от 2026-11-21 по коммиту `badbd2e2e98e3534888d2074454fc49c71107995`.
 
 **Вердикт — CHANGES_REQUIRED.** C06-R1 и C06-R3 остаются закрытыми. C06-R2 исправлен частично.
