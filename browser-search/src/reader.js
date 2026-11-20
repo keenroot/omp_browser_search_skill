@@ -17,7 +17,7 @@
 // - The extractor is one fixed closure-free program. Page data crosses the
 //   browser boundary only as bounded return values and is never executed.
 
-import { makeError } from "./errors.js";
+import { exceptionText, makeError } from "./errors.js";
 import { assessUrl } from "./url_policy.js";
 import { LIMITS } from "./version.js";
 
@@ -955,7 +955,7 @@ export function createReaderAdapter(options = {}) {
         requestedUrl,
         error: makeError(
           isTimeoutCause(cause) ? "timeout" : "navigation_error",
-          cause && cause.message ? String(cause.message) : "the source read failed",
+          exceptionText(cause, "the source read failed"),
         ),
       });
     } finally {
@@ -1085,7 +1085,7 @@ export function createReaderAdapter(options = {}) {
         requestedUrl,
         error: makeError(
           isTimeoutCause(cause) ? "timeout" : "navigation_error",
-          cause && cause.message ? String(cause.message) : "the source resume failed",
+          exceptionText(cause, "the source resume failed"),
         ),
       });
     } finally {

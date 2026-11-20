@@ -1,4 +1,4 @@
-import { CODES, makeError } from "./errors.js";
+import { CODES, exceptionText, makeError } from "./errors.js";
 import { assessUrl } from "./url_policy.js";
 import { LIMITS } from "./version.js";
 import { truncateText } from "./text.js";
@@ -259,7 +259,7 @@ export function createBrowserAdapter(options = {}) {
         code: CODES.RUNTIME_ERROR,
         error: makeError(
           CODES.RUNTIME_ERROR,
-          cause && cause.message ? String(cause.message) : "browser.tabs() failed",
+          exceptionText(cause, "browser.tabs() failed"),
         ),
       };
     }
@@ -347,7 +347,7 @@ export function createBrowserAdapter(options = {}) {
         ok: false,
         error: makeError(
           CODES.RUNTIME_ERROR,
-          cause && cause.message ? String(cause.message) : "target listing failed",
+          exceptionText(cause, "target listing failed"),
         ),
       };
     }
@@ -382,7 +382,7 @@ export function createBrowserAdapter(options = {}) {
         ok: false,
         error: makeError(
           CODES.RUNTIME_ERROR,
-          cause && cause.message ? String(cause.message) : "target close failed",
+          exceptionText(cause, "target close failed"),
         ),
       };
     }
@@ -542,7 +542,7 @@ export function createBrowserAdapter(options = {}) {
         code: CODES.RUNTIME_ERROR,
         error: makeError(
           CODES.RUNTIME_ERROR,
-          cause && cause.message ? String(cause.message) : "request log unavailable",
+          exceptionText(cause, "request log unavailable"),
         ),
       };
     }
@@ -1044,14 +1044,10 @@ export function createBrowserAdapter(options = {}) {
   }
 
   function causeMessage(cause, fallback) {
-    if (typeof cause === "string" && cause) {
-      return cause.length > 300 ? cause.slice(0, 300) : cause;
-    }
-    if (cause && cause.message) {
-      const text = String(cause.message);
-      return text.length > 300 ? text.slice(0, 300) : text;
-    }
-    return fallback;
+    // Exception text is untrusted (internal paths, stack frames): replaced
+    // by the controlled fallback unless the library itself created the
+    // error (C06-R2).
+    return exceptionText(cause, fallback);
   }
 
   return {

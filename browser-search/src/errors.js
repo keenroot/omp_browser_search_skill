@@ -2,16 +2,20 @@ import { LIMITS } from "./version.js";
 import { collapseSingleLine, truncateText } from "./text.js";
 
 // Public error text must not carry runtime diagnostics (C06-R2): stack
-// frames, file:// URIs, Windows paths, POSIX paths (whose segments may
-// contain spaces) and scheme-prefixed module paths (node:internal/…) are
-// internal data. Every makeError message in this library is a controlled
-// phrase: it never carries internal paths, and the only URLs it embeds are
-// network addresses (a blocked redirect destination), which are stripped
-// before detection and stay visible in the public message. A detection hit
-// means the text is a runtime exception and is replaced wholesale with the
-// controlled description "runtime error"; partial stripping would leak
-// fragments (e.g. the tail of a path with a space). Page/article content
-// never passes through makeError.
+// frames, file:// URIs, Windows/POSIX paths (segments may contain spaces,
+// be relative, or follow a network URL) and module paths (node:internal/…)
+// are internal data. Two layers:
+// 1. Boundary rule (primary): exception text is replaced by a controlled
+//    fallback at every catch site via `exceptionText` — only errors the
+//    library itself created (a known code + controlled message) pass their
+//    text. Runtime exception text is never published verbatim; its path
+//    shapes cannot be recognized exhaustively.
+// 2. Sanitizer (defense in depth): makeError replaces a message wholesale
+//    with the controlled description "runtime error" when it detects an
+//    internal path, URI, or stack frame. Controlled project diagnostics
+//    (including a blocked redirect destination with a network URL) pass
+//    unchanged; the only URLs they embed are network addresses. Page/article
+//    content never passes through makeError.
 const RUNTIME_ERROR_TEXT = "runtime error";
 const FILE_URI = /file:\/\//i;
 // a drive letter (C:\) that is not the tail of a word like "http://"
@@ -138,4 +142,30 @@ export function makeError(code, message) {
   const boundedCode = truncateText(collapseSingleLine(String(code)), LIMITS.errorCodeMaxChars);
   const safeCode = boundedCode.text || "error";
   return { code: safeCode, message: boundedMessage.text || safeCode };
+}
+
+// Codes the library itself issues through makeError. An error object with a
+// known code and a string message is a controlled diagnostic the project
+// formed itself (e.g. a blocked redirect destination); anything else
+// caught from a runtime is untrusted exception text (C06-R2 round 4).
+const LIBRARY_ERROR_CODES = new Set(Object.values(CODES));
+
+export function isLibraryError(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof value.code === "string" &&
+    LIBRARY_ERROR_CODES.has(value.code) &&
+    typeof value.message === "string"
+  );
+}
+
+// The single rule for exception messages: an exception's own text is
+// replaced by the caller's controlled fallback before it can reach a public
+// envelope. Runtime exceptions may carry internal paths and stack frames in
+// shapes that cannot be recognized exhaustively, so their text is never
+// published verbatim. Only errors the library itself created pass through
+// with their (already sanitized) message.
+export function exceptionText(cause, fallback) {
+  return isLibraryError(cause) ? cause.message : fallback;
 }

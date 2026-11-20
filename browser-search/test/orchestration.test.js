@@ -23,7 +23,7 @@ import { createDuckDuckGoAdapter } from "../src/duckduckgo.js";
 import { createGoogleAdapter } from "../src/google.js";
 import { createReaderAdapter } from "../src/reader.js";
 import { installBrowserSearchFacade } from "../src/install.js";
-import { sanitizeDiagnosticText } from "../src/errors.js";
+import { exceptionText, makeError, sanitizeDiagnosticText } from "../src/errors.js";
 import { makeClock, hexSequence } from "../testing/helpers.js";
 import { LIMITS, LIB_VERSION } from "../src/version.js";
 
@@ -1067,6 +1067,31 @@ test("C06-R2 a goto exception does not leak stack lines or internal paths", asyn
     ),
     "runtime error",
   );
+  // The round-4 review's exact shapes: a relative one-slash path and a
+  // Windows path glued to a preceding word are not recognized by the
+  // sanitizer — the boundary rule (exceptionText) is what replaces them
+  // with a controlled diagnostic before any public envelope.
+  assert.equal(
+    exceptionText(new Error("Runtime exception in src/reader.js:8:1"), "navigation failed"),
+    "navigation failed",
+  );
+  assert.equal(
+    exceptionText(
+      new Error("Runtime exception in C:\\Private Project\\reader.js:8:1"),
+      "navigation failed",
+    ),
+    "navigation failed",
+  );
+  // Only errors the library itself created (a known code + controlled
+  // message) pass their text through the boundary.
+  const controlled = makeError(
+    "navigation_blocked",
+    "redirect destination http://127.0.0.1:1 was blocked before delivery",
+  );
+  assert.equal(
+    exceptionText(controlled, "navigation failed"),
+    "redirect destination http://127.0.0.1:1 was blocked before delivery",
+  );
   assert.equal(sanitizeDiagnosticText("the page has no main content text"), "the page has no main content text");
   assert.equal(sanitizeDiagnosticText("url rejected: scheme file: is not allowed"), "url rejected: scheme file: is not allowed");
 
@@ -1104,6 +1129,16 @@ test("C06-R2 a goto exception does not leak stack lines or internal paths", asyn
     [
       new Error("Network request https://example.org/fixture failed in /tmp/Private Project/reader.js:8:1"),
       ["/tmp", "Private Project", "Project/reader.js", "reader.js:8:1"],
+    ],
+    // The round-4 review's exact shapes: a relative one-slash path and a
+    // Windows path with a space glued to a preceding word.
+    [
+      new Error("Runtime exception in src/reader.js:8:1"),
+      ["src/reader.js", "reader.js:8:1"],
+    ],
+    [
+      new Error("Runtime exception in C:\\Private Project\\reader.js:8:1"),
+      ["Private Project", "reader.js:8:1"],
     ],
   ];
   for (const [cause, banned] of cases) {

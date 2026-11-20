@@ -4,6 +4,7 @@ import {
   CONTENT_STATUS,
   ENGINE_STATUS,
   RESULT_STATUS,
+  exceptionText,
   isContentStatus,
   isEngineStatus,
   makeError,
@@ -231,6 +232,10 @@ export function createFacade(options = {}) {
     if (!rawError) {
       return null;
     }
+    // Structured adapter output (not a caught exception): the code and
+    // message pass through bounded, and makeError's sanitizer is the
+    // protection against internal paths. Caught-exception text is replaced
+    // at the catch sites via exceptionText (C06-R2).
     if (typeof rawError === "string") {
       return makeError(CODES.RUNTIME_ERROR, rawError);
     }
@@ -317,7 +322,7 @@ export function createFacade(options = {}) {
         status: ENGINE_STATUS.NAVIGATION_ERROR,
         error: {
           code: CODES.RUNTIME_ERROR,
-          message: cause && cause.message ? String(cause.message) : "adapter threw",
+          message: exceptionText(cause, "adapter threw"),
         },
       };
     }
@@ -1100,7 +1105,7 @@ export function createFacade(options = {}) {
     } catch (cause) {
       adapterError = makeError(
         CODES.RUNTIME_ERROR,
-        cause && cause.message ? String(cause.message) : "reader adapter threw",
+        exceptionText(cause, "reader adapter threw"),
       );
       raw = { contentStatus: CONTENT_STATUS.NAVIGATION_ERROR };
     }
@@ -1265,7 +1270,7 @@ export function createFacade(options = {}) {
     } catch (cause) {
       adapterError = makeError(
         CODES.RUNTIME_ERROR,
-        cause && cause.message ? String(cause.message) : "reader adapter threw",
+        exceptionText(cause, "reader adapter threw"),
       );
       raw = { contentStatus: CONTENT_STATUS.NAVIGATION_ERROR };
     }
@@ -1361,7 +1366,7 @@ export function createFacade(options = {}) {
             status: ENGINE_STATUS.NAVIGATION_ERROR,
             error: {
               code: CODES.RUNTIME_ERROR,
-              message: cause && cause.message ? String(cause.message) : "adapter threw",
+              message: exceptionText(cause, "adapter threw"),
             },
           };
         }

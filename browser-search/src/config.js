@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { CODES, makeError } from "./errors.js";
+import { CODES, exceptionText, makeError } from "./errors.js";
 
 export const ENGINE_MODES = Object.freeze(["google", "duckduckgo", "both"]);
 export const CONFIG_FIELDS = Object.freeze(["engineMode"]);
@@ -47,7 +47,8 @@ export function loadConfig(configSource) {
   try {
     text = configSource();
   } catch (cause) {
-    const reason = cause && cause.message ? String(cause.message) : "unreadable";
+    // A file-read exception carries the config path: untrusted (C06-R2).
+    const reason = exceptionText(cause, "unreadable");
     return configError(`config cannot be read: ${reason}`);
   }
   if (typeof text !== "string") {

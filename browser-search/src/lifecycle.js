@@ -1,4 +1,4 @@
-import { CODES, makeError } from "./errors.js";
+import { CODES, exceptionText, makeError } from "./errors.js";
 
 // Per-task browser ownership. Names are unique for this facade/task pair; a
 // tab record is only ever closed when its live targetId still matches.
@@ -35,7 +35,8 @@ export function rememberCleanupError(task, cause) {
   if (!task || !task.browser) {
     return null;
   }
-  const message = cause && cause.message ? String(cause.message) : String(cause ?? "cleanup failed");
+  // A cleanup exception's text is untrusted (C06-R2): controlled fallback.
+  const message = exceptionText(cause, "cleanup failed");
   task.browser.lastCleanupError = makeError(CODES.RUNTIME_ERROR, message);
   return task.browser.lastCleanupError;
 }
