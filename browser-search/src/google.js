@@ -131,11 +131,8 @@ export function isExpectedConsentPage(href, query) {
 }
 
 // A fixed, closure-free DOM program, used unchanged on live and fixture pages.
-// Organic results are the result-table rows of #rso whose heading carries the
-// result link. The AI answer, related/suggestion blocks, carousels, maps and
-// ads are not table rows (live-observed 2026-11-18) and are never harvested.
-// Ad rows are excluded by explicit ad markers. Text is bounded before the
-// browser boundary.
+// Organic results use result-table rows or the observed div-card title
+// structure within #rso. Text is bounded before the browser boundary.
 export function extractGoogleDocument() {
   const has = (selector) => {
     try {
@@ -146,18 +143,19 @@ export function extractGoogleDocument() {
   };
   const bounded = (value, size) => Array.from(String(value ?? "")).slice(0, size).join("");
   const AD_LABELS = new Set(["Реклама", "Реклама.", "Ad", "Sponsored", "Anzeige", "Annonce"]);
+  const adLabelIn = (node) => Array.from(node.querySelectorAll("span, div, a")).some(
+    (el) => el.children.length === 0 && AD_LABELS.has((el.textContent || "").trim()),
+  );
   const cards = [];
   let malformedCards = 0;
   // Total row count (uncapped) is a structure signal: rows that exist but
   // yield no card mean the card markup changed, not an empty result set.
-  const rowsTotal = document.querySelectorAll("#rso tr").length;
-  const rows = Array.from(document.querySelectorAll("#rso tr")).slice(0, 64);
+  const tableRows = document.querySelectorAll("#rso tr");
+  const rowsTotal = tableRows.length;
+  const rows = Array.from(tableRows).slice(0, 64);
   for (const row of rows) {
     if (row.closest('[aria-hidden="true"], [data-text-ad="true"]')) continue;
-    const adLabel = Array.from(row.querySelectorAll("span, div, a")).some(
-      (el) => el.children.length === 0 && AD_LABELS.has((el.textContent || "").trim()),
-    );
-    if (adLabel) continue;
+    if (adLabelIn(row)) continue;
     const heading = row.querySelector("h3");
     if (!heading) continue;
     const title = heading.querySelector("a[href]");
@@ -183,6 +181,29 @@ export function extractGoogleDocument() {
       href: bounded(href, 2049),
       snippet: bounded(snippet, 400),
     });
+  }
+  const divCards = document.querySelectorAll("#rso .MjjYud");
+  if (rowsTotal === 0) {
+    // Live 2026-11-21: the anchor wraps the heading inside the card's
+    // .yuRUbf title block. Generic div headings and carousel items are
+    // insufficient evidence of an organic result.
+    for (const card of Array.from(divCards).slice(0, 64)) {
+      if (card.closest('[aria-hidden="true"], [data-text-ad="true"], #tads, #tadsb, g-scrolling-carousel')) continue;
+      if (adLabelIn(card)) continue;
+      const titleBlock = card.querySelector(".yuRUbf");
+      if (titleBlock?.closest(".MjjYud") !== card) continue;
+      const heading = titleBlock.querySelector("a[href] h3");
+      const link = heading?.closest("a[href]");
+      const title = heading?.innerText?.trim() ?? "";
+      const href = link?.getAttribute("href")?.trim() ?? "";
+      if (!link || !titleBlock.contains(link) || !href || !title ||
+          heading.closest('[aria-hidden="true"]') ||
+          (typeof heading.checkVisibility === "function" && !heading.checkVisibility())) {
+        malformedCards += 1;
+        continue;
+      }
+      cards.push({ title: bounded(title, 300), href: bounded(href, 2049), snippet: "" });
+    }
   }
   const bodyText =
     document.body && typeof document.body.innerText === "string" ? document.body.innerText : "";
@@ -271,6 +292,7 @@ export function extractGoogleDocument() {
     cards,
     malformedCards,
     rowsTotal,
+    divCardsTotal: divCards.length,
     hasRso,
     onSorryPath: location.pathname.startsWith("/sorry"),
     hasChallengeWidget,
@@ -327,11 +349,11 @@ export function classifyGoogleDocument(page, limit, query) {
   }
   // Empty requires: the positive documented no-results marker (verified by
   // the extractor inside a VISIBLE dedicated empty-state block — never the
-  // page title, hidden text, or result cards), zero rows of any shape —
-  // unrecognized rows mean changed markup, not an empty result set — and
+  // page title, hidden text, or result cards), no result rows or div cards, and
   // the search page of the original query. An empty/underloaded container
   // or a missing container is a markup change, never a guess of "empty".
-  if (p.hasEmptyMarker === true && (p.rowsTotal ?? 0) === 0 && boundSearchPage) {
+  if (p.hasEmptyMarker === true && (p.rowsTotal ?? 0) === 0 &&
+      (p.divCardsTotal ?? 0) === 0 && boundSearchPage) {
     return { status: "empty", extractedCount: 0, results: [] };
   }
   return { status: "markup_changed", results: [], error: {

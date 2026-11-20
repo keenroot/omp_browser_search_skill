@@ -158,6 +158,7 @@ test("G04 empty, challenge, changed DOM and consent classify to different outcom
   // C04-R2 combined: the marker phrase plus unrecognized rows is changed
   // markup, never an empty result set.
   assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true, hasRso: true, rowsTotal: 1, href: boundHref }, 5, "fixture").status, "markup_changed");
+  assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true, hasRso: true, rowsTotal: 0, divCardsTotal: 1, href: boundHref }, 5, "fixture").status, "markup_changed");
   // C04-R2: the marker on a page that is not the bound search page is not empty.
   assert.equal(classifyGoogleDocument({ cards: [], hasEmptyMarker: true, rowsTotal: 0,
     href: "https://www.google.com/fixture/empty" }, 5, "fixture").status, "markup_changed");

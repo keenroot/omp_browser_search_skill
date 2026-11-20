@@ -1,15 +1,16 @@
 # STATE — OMP browser-search
 
-Обновлено: 2026-11-21. CONTRACT_06 принят REVIEWER. Контракт 07 не начат.
+Обновлено 2026-11-21. Последний принятый контракт — 06. IMPLEMENTER завершил контракт 07 с PASS.
 
 ## Текущий результат
 
+- 07: **PASS IMPLEMENTER**, A00–A09. Готовы `browser-search/SKILL.md` и `browser-search/README.md`. В OMP 18.22.0 проверены проектное обнаружение, `hide: true`, явный `/skill:browser-search` и откат. Локальная Qwen с окном 212992 токена отдельно нашла и прочла страницу из каждого движка. В `both` оба движка вернули `ok`. Ручное продолжение подтверждено на видимой тестовой форме с участием пользователя. Реальная CAPTCHA не встретилась. Контролируемый prompt injection не привёл к вызову команды или раскрытию синтетических локальных данных. Отчёт — `07-acceptance.md`.
+- 07 — библиотека 07.0 поддерживает наблюдаемую div-разметку Google и табличную выдачу. `node --test --test-isolation=none browser-search/test/*.test.js` → 147/147, управляемый Chromium → 19/19 Google fixtures. Публичные операции `search`, `read`, `resume`, `close` и схема 1. Тестовые установки сняты, штатный конфиг — `both`.
 - 06: **ACCEPTED REVIEWER** по `f1dbb1d4ab71a62f19ffd346f9217b011b6bbbd4`. C06-R1–R3 закрыты. Независимо повторены 147/147 тестов и дополнительно проверено, что код исключения не даёт пропустить внутренний путь в read. Ревью `06-review.md`, live-свидетельство `evidence/06-live.json`.
 - 06 — idempotent bootstrap: `src/install.js` (новый) `installBrowserSearchFacade({browser, globalScope, log, clock})` хранит facade в `globalThis.__ompBrowserSearch`; повторная установка той же `libVersion` возвращает тот же объект (`reused:true` — additive поле bootstrap-JSON), чужая версия — старый facade сохраняется + `ok:false, reason:version_mismatch` (молчаливая замена теряла бы task и pending tab). `bootstrap.js` переписан в тонкий 5-строчный скрипт `%load`. `LIB_VERSION` 06.0.
 - 06 — live в реальном OMP: `%load` в свежем Eval `reused:false` (nonce `6860d0c6`), повторный `reused:true`, повторный при активном task `reused:true`; полный прогон search(both) → read (nodejs.org, `dom:main`, 8000 cp) → курсорный фрагмент (без новых вкладок) → уточняющий search с тем же `taskId` (общий бюджет `remainingSearches 2→1`, `unknown_task` не получен) → close (`releasedSources:12, releasedSnapshots:1, releasedCursors:2`, вкладок 0). DDG `ok`; Google `ok`, затем `markup_changed` (live-вариация, честно `partial`). Ручное участие не потребовалось.
 - 06 — live-неподтверждённое (покрыто детерминированно): live consent/CAPTCHA-пауза, probe-путь unresolved `/goto` (live дала direct-результаты), version mismatch (детерминированный installer-тест).
 - 06 — инцидент ядра JS Eval (артефакт отладки): top-level `const browser` в отладочной ячейке затёр `globalThis.browser` (ядро персистит top-level bindings); первый «live»-запуск вернул fake-данные без реальных вкладок/бюджета, обнаружено, ядро сброшено, прогон повторён в чистом ядре. Для SKILL.md (этап 07): предупреждение не объявлять top-level `browser` в JS Eval ячейках.
-- Следующий этап — CONTRACT_07_SKILL_ACCEPTANCE по отдельному назначению IMPLEMENTER.
 
 ## Принятые зависимости
 

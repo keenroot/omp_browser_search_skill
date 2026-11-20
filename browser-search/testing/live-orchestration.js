@@ -3,7 +3,7 @@
 //
 // O06 is verified live in two parts:
 //   1. the bootstrap is %load-ed in a FRESH JS Eval from outside the cwd
-//      (absolute path, no session history) and reports lib 06.0;
+//      (absolute path, no session history) and reports the loaded lib version;
 //   2. re-loading the bootstrap while a task is still active returns the
 //      installed facade (reused:true) — no second registry, no lost task.
 //

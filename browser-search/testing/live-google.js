@@ -53,6 +53,7 @@ export async function runGoogleFixtures({ browser }) {
   });
   const cases = [
     ["organic", "https://google.com/search?q=organic", "organic", "ok"],
+    ["organic-div", "https://google.com/search?q=organic-div", "organic-div", "ok"],
     ["empty", "https://google.com/search?q=empty", "empty", "empty"],
     ["unknown", "https://google.com/search?q=unknown", "unknown", "markup_changed"],
     ["rso-changed", "https://google.com/search?q=rso-changed", "rso-changed", "markup_changed"],
@@ -80,6 +81,17 @@ export async function runGoogleFixtures({ browser }) {
     const outcome = classifyGoogleDocument(page, 3, caseQuery);
     assert(outcome.status === expectedEngine, `${name}: ${outcome.status} !== ${expectedEngine}`);
     output[name] = { engineStatus: outcome.status, count: outcome.results.length, href: url, query: caseQuery };
+    if (name === "organic-div") {
+      assert(page.rowsTotal === 0 && page.divCardsTotal === 7, "fixture uses the div layout only");
+      assert(outcome.results.length === 2, "only recognized visible organic div cards");
+      assert(outcome.results[0].title === "First div title" && outcome.results[0].rank === 1,
+        "first title and rank");
+      assert(outcome.results[0].urlStatus === "unresolved" && outcome.results[0].url === null,
+        "opaque /goto is not an observed source URL");
+      assert(outcome.results[1].title === "Second div title" && outcome.results[1].rank === 2,
+        "second title and rank");
+      assert(outcome.results[1].url === "https://example.org/div", "direct div-card URL");
+    }
     if (name === "organic") {
       assert(outcome.results.length === 3, "organic count");
       assert(outcome.results[0].title === "First & Unicode Я 😀", "Unicode fixture title");
