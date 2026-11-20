@@ -90,7 +90,7 @@ function makeText(len, prefix = "block") {
   return blocks.join("").slice(0, len);
 }
 
-function readerPage({ url, text = makeText(20000), title = "Integration article" } = {}) {
+function readerPage({ url, text = makeText(20000), title = "Integration article", ...overrides } = {}) {
   return {
     href: url,
     hrefOverflow: false,
@@ -111,6 +111,7 @@ function readerPage({ url, text = makeText(20000), title = "Integration article"
     paragraphCount: 40,
     text,
     textTruncated: false,
+    ...overrides,
   };
 }
 
@@ -278,6 +279,40 @@ function captureTask(s) {
     return prevOpenTab(task, options);
   };
   return ref;
+}
+
+// Hold the first post-navigation request-log read (requests()) that happens
+// AFTER the slot tab's first DOM evaluate, until the test releases it. The
+// reader runs its status probe (requests()) after the DOM read, so this
+// models a reader whose classification and late outcome land after a
+// successful public close (C06-R1 round 2).
+function holdRequestsAfterEvaluate(s, slot) {
+  const gate = { hit: false, release: null };
+  let evaluated = false;
+  const prevTab = s.browser.tab.bind(s.browser);
+  s.browser.tab = (name) => {
+    const tab = prevTab(name);
+    const prevEvaluate = tab.evaluate.bind(tab);
+    tab.evaluate = async (fn, ...args) => {
+      const result = await prevEvaluate(fn, ...args);
+      if (String(name).includes(slot)) {
+        evaluated = true;
+      }
+      return result;
+    };
+    const prevRequests = tab.requests.bind(tab);
+    tab.requests = async (...args) => {
+      if (!gate.hit && evaluated && String(name).includes(slot)) {
+        gate.hit = true;
+        await new Promise((resolve) => {
+          gate.release = resolve;
+        });
+      }
+      return prevRequests(...args);
+    };
+    return tab;
+  };
+  return gate;
 }
 
 // ---------------------------------------------------------------------------
@@ -750,6 +785,125 @@ test("C06-R1 a close while a paused engine is resumed stops the remaining engine
 });
 
 // ---------------------------------------------------------------------------
+// C06-R1 round 2 — a late read/resume result after a successful close writes
+// nothing: no pause, no snapshot, no cursor, no reactivation of the task.
+// ---------------------------------------------------------------------------
+
+test("C06-R1 a late challenge read creates no pause after a successful close", async () => {
+  const s = setupOrchestrator({
+    pages: {
+      [DDG_SLOT]: ddgPage({ cards: [card("A", "https://example.org/a")] }),
+      [GOOGLE_SLOT]: googlePage({ cards: [card("G", "https://example.org/g")] }),
+      [READ_SLOT]: readerPage({ url: "https://example.org/a", hasChallengeWidget: true, text: "" }),
+    },
+  });
+  const foreignName = "foreign-close-late-read";
+  s.addForeignTab(foreignName, "https://example.org/foreign");
+  const ref = captureTask(s);
+  const found = await s.facade.search({ query: "late read query" });
+  assert.equal(found.status, "ok");
+  const source = found.results.find((r) => r.urlStatus === "direct" && r.url === "https://example.org/a");
+  assert.ok(source);
+
+  // The read's request-log probe (after its DOM read) is held; the public
+  // close returns ok and releases the read tab while it is pending, so the
+  // challenge classification lands after the close.
+  const held = holdRequestsAfterEvaluate(s, READ_SLOT);
+  const readPromise = s.facade.read({ taskId: found.taskId, sourceId: source.sourceId });
+  await waitUntil(() => held.hit, "the held read request-log probe");
+  const closeResult = await s.facade.close({ taskId: found.taskId });
+  assert.equal(closeResult.status, "ok", "the public close returns ok");
+
+  held.release();
+  const out = await readPromise;
+  assert.equal(out.status, "cancelled", "a late read result is cancelled");
+  assert.equal(out.error.code, "cancelled");
+  assert.ok(!out.pending, "a late challenge result creates no new pause");
+  assert.equal(out.text, undefined, "a late result returns no text");
+  assert.equal(ref.task.status, "closed", "the closed task is not re-paused");
+  assert.equal(ref.task.pending, null);
+  assert.equal(ref.task.snapshots.size, 0, "a late result stores no snapshot");
+  assert.equal(ref.task.cursors.size, 0, "a late result stores no cursor");
+  assert.ok(s.names().includes(foreignName), "the foreign tab survives the close");
+});
+
+test("C06-R1 a late article read stores no snapshot on a closed task", async () => {
+  const s = setupOrchestrator({
+    pages: {
+      [DDG_SLOT]: ddgPage({ cards: [card("A", "https://example.org/a")] }),
+      [GOOGLE_SLOT]: googlePage({ cards: [card("G", "https://example.org/g")] }),
+      [READ_SLOT]: readerPage({ url: "https://example.org/a" }),
+    },
+  });
+  const foreignName = "foreign-close-late-article";
+  s.addForeignTab(foreignName, "https://example.org/foreign");
+  const ref = captureTask(s);
+  const found = await s.facade.search({ query: "late article query" });
+  assert.equal(found.status, "ok");
+  const source = found.results.find((r) => r.urlStatus === "direct" && r.url === "https://example.org/a");
+  assert.ok(source);
+
+  const held = holdRequestsAfterEvaluate(s, READ_SLOT);
+  const readPromise = s.facade.read({ taskId: found.taskId, sourceId: source.sourceId });
+  await waitUntil(() => held.hit, "the held read request-log probe");
+  const closeResult = await s.facade.close({ taskId: found.taskId });
+  assert.equal(closeResult.status, "ok", "the public close returns ok");
+
+  held.release();
+  const out = await readPromise;
+  assert.equal(out.status, "cancelled", "a late article read is cancelled");
+  assert.ok(!out.pending, "a late article read creates no pause");
+  assert.equal(out.text, undefined, "a late article read returns no text");
+  assert.equal(ref.task.status, "closed", "the closed task stays closed");
+  assert.equal(ref.task.snapshots.size, 0, "a late article read stores no snapshot");
+  assert.equal(ref.task.cursors.size, 0, "a late article read stores no cursor");
+  assert.ok(s.names().includes(foreignName), "the foreign tab survives the close");
+});
+
+test("C06-R1 a late reader resume does not reactivate a closed task", async () => {
+  const s = setupOrchestrator({
+    pages: {
+      [DDG_SLOT]: ddgPage({ cards: [card("A", "https://example.org/a")] }),
+      [GOOGLE_SLOT]: googlePage({ cards: [card("G", "https://example.org/g")] }),
+      [READ_SLOT]: readerPage({ url: "https://example.org/a", hasChallengeWidget: true, text: "" }),
+    },
+  });
+  const foreignName = "foreign-close-late-resume";
+  s.addForeignTab(foreignName, "https://example.org/foreign");
+  const ref = captureTask(s);
+  const found = await s.facade.search({ query: "late resume query" });
+  assert.equal(found.status, "ok");
+  const source = found.results.find((r) => r.urlStatus === "direct" && r.url === "https://example.org/a");
+  assert.ok(source);
+
+  const paused = await s.facade.read({ taskId: found.taskId, sourceId: source.sourceId });
+  assert.equal(paused.status, "needs_user_action");
+  assert.equal(ref.task.status, "pending");
+
+  // The manual action is done (page swap); the resume's request-log probe
+  // (after its DOM read) is held and the public close returns ok while it
+  // is held, so the article classification lands after the close.
+  s.pages[READ_SLOT] = readerPage({ url: "https://example.org/a" });
+  const held = holdRequestsAfterEvaluate(s, READ_SLOT);
+  const resumePromise = s.facade.resume({ taskId: found.taskId, operationId: paused.operationId });
+  await waitUntil(() => held.hit, "the held resume request-log probe");
+  const closeResult = await s.facade.close({ taskId: found.taskId });
+  assert.equal(closeResult.status, "ok", "the public close returns ok");
+
+  held.release();
+  const out = await resumePromise;
+  assert.equal(out.status, "cancelled", "a late resume result is cancelled");
+  assert.equal(out.error.code, "cancelled");
+  assert.ok(!out.pending, "a late resume result creates no new pause");
+  assert.equal(out.text, undefined, "a late resume result returns no text");
+  assert.equal(ref.task.status, "closed", "the closed task is not reactivated");
+  assert.equal(ref.task.pending, null);
+  assert.equal(ref.task.snapshots.size, 0, "a late resume stores no snapshot");
+  assert.equal(ref.task.cursors.size, 0, "a late resume stores no cursor");
+  assert.ok(s.names().includes(foreignName), "the foreign tab survives the close");
+});
+
+// ---------------------------------------------------------------------------
 // O07 — JSON volume is bounded; raw DOM and internal stacks never enter a
 // normal result.
 // ---------------------------------------------------------------------------
@@ -826,9 +980,12 @@ test("O07 internal stacks and raw DOM never enter a normal result", async () => 
 });
 
 test("C06-R2 a goto exception does not leak stack lines or internal paths", async () => {
-  // Direct checks of the shared sanitizer: the review's exact message shape
-  // (stack lines + file:// and Windows paths) is reduced to the first safe
-  // line; controlled phrases pass through unchanged.
+  // Direct checks of the shared sanitizer: a first line carrying runtime
+  // diagnostics (stack frames, file:// URIs, Windows paths, POSIX paths
+  // with spaces, node: module paths) is replaced wholesale with the
+  // controlled description "runtime error"; a safe first line and controlled
+  // phrases pass through unchanged (C06-R2 round 2: partial stripping of a
+  // spaced path leaked its tail, so detection now replaces the message).
   assert.equal(
     sanitizeDiagnosticText(
       "navigation failed\n" +
@@ -841,12 +998,22 @@ test("C06-R2 a goto exception does not leak stack lines or internal paths", asyn
     sanitizeDiagnosticText(
       "boom at Object.run (file:///x/y.js:1:2)\n    at async z (C:\\proj\\src\\a.js:3:4)",
     ),
-    "boom",
+    "runtime error",
+  );
+  // The round-2 review's exact single-line shapes.
+  assert.equal(
+    sanitizeDiagnosticText("Runtime error in /tmp/Private Project/reader.js:8:1"),
+    "runtime error",
+  );
+  assert.equal(
+    sanitizeDiagnosticText("Error loading node:internal/modules/esm/loader:42:4"),
+    "runtime error",
   );
   assert.equal(sanitizeDiagnosticText("the page has no main content text"), "the page has no main content text");
   assert.equal(sanitizeDiagnosticText("url rejected: scheme file: is not allowed"), "url rejected: scheme file: is not allowed");
 
-  // End to end: a read whose navigation throws an error carrying a stack.
+  // End to end: reads whose navigation throws runtime exceptions; only a
+  // controlled public description reaches the envelope.
   const s = setupOrchestrator({
     pages: {
       [DDG_SLOT]: ddgPage({ cards: [card("A", "https://example.org/a")] }),
@@ -856,26 +1023,41 @@ test("C06-R2 a goto exception does not leak stack lines or internal paths", asyn
   });
   const found = await s.facade.search({ query: "goto error query" });
   assert.equal(found.status, "ok");
-  const source = found.results.find((r) => r.urlStatus === "direct");
-  assert.ok(source);
+  const sources = found.results.filter((r) => r.urlStatus === "direct");
+  assert.equal(sources.length, 2);
 
-  const stacky = new Error(
-    "navigation failed\n" +
-      "    at async navigate (file:///fixture/adapter.js:8:1)\n" +
-      "    at async read (file:///fixture/facade.js:9:1)",
-  );
-  s.state.gotoError = stacky;
-  const read = await s.facade.read({ taskId: found.taskId, sourceId: source.sourceId });
-  assert.equal(read.status, "failed");
-  assert.ok(read.error, "the failure carries an error");
-  assert.equal(read.error.code, "runtime_error");
-  assert.ok(Array.from(read.error.message).length > 0, "a safe diagnostic remains");
-  assert.ok(Array.from(read.error.message).length <= LIMITS.errorMessageMaxChars);
-  const json = JSON.stringify(read);
-  assert.ok(!json.includes("at async"), "no stack trace syntax");
-  assert.ok(!json.includes("file://"), "no file:// internal paths");
-  assert.ok(!json.includes("fixture"), "no internal fixture paths");
-  assert.ok(!json.includes("adapter.js"), "no internal source file names");
+  const cases = [
+    [
+      new Error(
+        "navigation failed\n" +
+          "    at async navigate (file:///fixture/adapter.js:8:1)\n" +
+          "    at async read (file:///fixture/facade.js:9:1)",
+      ),
+      ["at async", "file://", "fixture", "adapter.js"],
+    ],
+    [
+      new Error("Runtime error in /tmp/Private Project/reader.js:8:1"),
+      ["/tmp", "Private Project", "Project/reader.js", "reader.js:8:1"],
+    ],
+    [
+      new Error("Error loading node:internal/modules/esm/loader:42:4"),
+      ["node:internal", "esm/loader"],
+    ],
+  ];
+  for (const [cause, banned] of cases) {
+    s.state.gotoError = cause;
+    const read = await s.facade.read({ taskId: found.taskId, sourceId: sources[0].sourceId });
+    assert.equal(read.status, "failed");
+    assert.ok(read.error, "the failure carries an error");
+    assert.equal(read.error.code, "runtime_error");
+    assert.ok(Array.from(read.error.message).length > 0, "a safe diagnostic remains");
+    assert.ok(Array.from(read.error.message).length <= LIMITS.errorMessageMaxChars);
+    const json = JSON.stringify(read);
+    for (const token of banned) {
+      assert.ok(!json.includes(token), `no ${token} in the public envelope`);
+    }
+    s.state.gotoError = null;
+  }
 });
 
 // ---------------------------------------------------------------------------

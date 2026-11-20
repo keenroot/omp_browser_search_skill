@@ -2,26 +2,45 @@ import { LIMITS } from "./version.js";
 import { collapseSingleLine, truncateText } from "./text.js";
 
 // Public error text must not carry runtime diagnostics (C06-R2): stack
-// frames live on lines after the first (or as inline "at <frame>" tokens),
-// and internal file paths appear as file:// URIs, POSIX paths or Windows
-// paths with an optional :line:col suffix. Error messages in this library
-// are controlled phrases and never contain such tokens legitimately, so the
-// stripping applies to every makeError message; page/article content never
-// passes through makeError.
-const INTERNAL_PATH =
-  /file:\/\/[^\s"'`)\]]*|(?:\/[A-Za-z0-9._~-]+){2,}(?::\d+(?::\d+)?)?|[A-Za-z]:\\[^\s"'`)\]]*/g;
-const STACK_FRAME = /\bat\s+(?:async\s+)?[A-Za-z_$][\w$]*(?:\.[\w$]+)*(?:\s*\([^)]*\))?/g;
+// frames, file:// URIs, Windows paths, POSIX paths (whose segments may
+// contain spaces) and scheme-prefixed module paths (node:internal/…) are
+// internal data. Every makeError message in this library is a controlled
+// phrase: it never carries internal paths, and the only URLs it embeds are
+// network addresses (a blocked redirect destination), which are stripped
+// before detection and stay visible in the public message. A detection hit
+// means the text is a runtime exception and is replaced wholesale with the
+// controlled description "runtime error"; partial stripping would leak
+// fragments (e.g. the tail of a path with a space). Page/article content
+// never passes through makeError.
+const RUNTIME_ERROR_TEXT = "runtime error";
+const FILE_URI = /file:\/\//i;
+// a drive letter (C:\) that is not the tail of a word like "http://"
+const WINDOWS_PATH = /(?<![A-Za-z0-9])[A-Za-z]:[\\/]/;
+// scheme:segment/… without the :// of a network URL (node:internal/…)
+const SCHEME_PATH = /[A-Za-z][A-Za-z0-9._+-]*:\S*\//;
+// two slash-separated segments (a path); network URLs are stripped first
+const POSIX_PATH = /\/\S+\/\S+/;
+const STACK_FRAME = /\bat\s+(?:async\s+)?[A-Za-z_$][\w$]*/;
+const NETWORK_URL = /[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+/g;
 
 export function sanitizeDiagnosticText(value) {
   if (typeof value !== "string" || value === "") {
     return "";
   }
   const first = value.split("\n").find((line) => line.trim() !== "") ?? "";
-  return first
-    .replace(INTERNAL_PATH, " ")
-    .replace(STACK_FRAME, " ")
-    .replace(/\s+/gu, " ")
-    .trim();
+  const collapsed = first.replace(/\s+/gu, " ").trim();
+  if (collapsed === "") {
+    return "";
+  }
+  const compact = collapsed.replace(/\s+/gu, "");
+  const withoutUrls = compact.replace(NETWORK_URL, "");
+  const internal =
+    FILE_URI.test(compact) ||
+    WINDOWS_PATH.test(compact) ||
+    SCHEME_PATH.test(withoutUrls) ||
+    POSIX_PATH.test(withoutUrls) ||
+    STACK_FRAME.test(collapsed);
+  return internal ? RUNTIME_ERROR_TEXT : collapsed;
 }
 
 export const CODES = Object.freeze({

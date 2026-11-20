@@ -1112,6 +1112,15 @@ export function createFacade(options = {}) {
       });
     }
 
+    if (task.status === "closed") {
+      // A public close that returned while the reader was running must not
+      // be undone by the late outcome: no pause, snapshot or cursor is
+      // written and the closed task stays closed (C06-R1).
+      return finalize(task, operation, startedAtMs, RESULT_STATUS.CANCELLED, {
+        error: makeError(CODES.CANCELLED, "task was closed"),
+      });
+    }
+
     return completeReaderOutcome(task, operation, startedAtMs, source, normalizeReaderOutcome(raw), {
       requestedUrl: source.url,
       retrievedAt: isoUtc(nowMs()),
@@ -1270,6 +1279,14 @@ export function createFacade(options = {}) {
           CONTENT_STATUS.BUDGET_EXHAUSTED,
           resumeState.requestedUrl,
         ),
+      });
+    }
+
+    if (task.status === "closed") {
+      // A public close that returned while the reader resume was running
+      // must not reactivate the task or store a late snapshot (C06-R1).
+      return finalize(task, operation, startedAtMs, RESULT_STATUS.CANCELLED, {
+        error: makeError(CODES.CANCELLED, "task was closed"),
       });
     }
 
