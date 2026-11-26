@@ -4,9 +4,9 @@
 
 ## Текущий результат
 
-- 07: **ACCEPTED REVIEWER** по `d892aa72830417eb01436e7bb3c193a4dab4d908`. A00–A09 сверены с отчётом и RPC-трассами. Независимо повторены 147/147 тестов. Qwen отдельно прочитал источник Google и DDG и ответил с URL и опорной фразой. Ручное продолжение подтверждено на видимой форме. Итоговый конфиг — `both`. Отчёт `07-acceptance.md`, итоговое ревью `07-review.md`.
+- 07: **ACCEPTED REVIEWER** по `291e918ae48d3a62f7c0e5af49d8339dae9e0e2a`. A00–A09 сверены с отчётом и RPC-трассами. Независимо повторены 147/147 тестов. Qwen отдельно прочитал источник Google и DDG и ответил с URL и опорной фразой. Ручное продолжение подтверждено на видимой форме. Итоговый конфиг — `both`. Отчёт `07-acceptance.md`, итоговое ревью `07-review.md`.
 - 07 — библиотека 07.0 поддерживает наблюдаемую div-разметку Google и табличную выдачу. `node --test --test-isolation=none browser-search/test/*.test.js` → 147/147, управляемый Chromium → 19/19 Google fixtures. Публичные операции `search`, `read`, `resume`, `close` и схема 1. Тестовые установки сняты, штатный конфиг — `both`.
-- 06: **ACCEPTED REVIEWER** по `f1dbb1d4ab71a62f19ffd346f9217b011b6bbbd4`. C06-R1–R3 закрыты. Независимо повторены 147/147 тестов и дополнительно проверено, что код исключения не даёт пропустить внутренний путь в read. Ревью `06-review.md`, live-свидетельство `evidence/06-live.json`.
+- 06: **ACCEPTED REVIEWER** по `a02ab2e9d0d7f286b2174e68f42b9cb57a0b30ea`. C06-R1–R3 закрыты. Независимо повторены 147/147 тестов и дополнительно проверено, что код исключения не даёт пропустить внутренний путь в read. Ревью `06-review.md`, live-свидетельство `evidence/06-live.json`.
 - 06 — idempotent bootstrap: `src/install.js` (новый) `installBrowserSearchFacade({browser, globalScope, log, clock})` хранит facade в `globalThis.__ompBrowserSearch`; повторная установка той же `libVersion` возвращает тот же объект (`reused:true` — additive поле bootstrap-JSON), чужая версия — старый facade сохраняется + `ok:false, reason:version_mismatch` (молчаливая замена теряла бы task и pending tab). `bootstrap.js` переписан в тонкий 5-строчный скрипт `%load`. `LIB_VERSION` 06.0.
 - 06 — live в реальном OMP: `%load` в свежем Eval `reused:false` (nonce `6860d0c6`), повторный `reused:true`, повторный при активном task `reused:true`; полный прогон search(both) → read (nodejs.org, `dom:main`, 8000 cp) → курсорный фрагмент (без новых вкладок) → уточняющий search с тем же `taskId` (общий бюджет `remainingSearches 2→1`, `unknown_task` не получен) → close (`releasedSources:12, releasedSnapshots:1, releasedCursors:2`, вкладок 0). DDG `ok`; Google `ok`, затем `markup_changed` (live-вариация, честно `partial`). Ручное участие не потребовалось.
 - 06 — live-неподтверждённое (покрыто детерминированно): live consent/CAPTCHA-пауза, probe-путь unresolved `/goto` (live дала direct-результаты), version mismatch (детерминированный installer-тест).
@@ -14,11 +14,11 @@
 
 ## Принятые зависимости
 
-- 05: **ACCEPTED REVIEWER** по `09448dc23dc42e41b24a8cf4bdfee5c2c1260c29`. C05-R1–R4 закрыты (стыки инлайн-сегментов — точная конкатенация; дедлайн перехода — `timeout` без fallback/goto, worker и goto получают `seconds(остаток)`). Подробности: `05-reader.md`, `05-review.md`, `evidence/05-*.json`; unit на момент принятия 122/122, лог `evidence/05-tests.txt`.
-- 04: **ACCEPTED REVIEWER** по `ef7b125fd622c39df261f9bb6901bc76dce6c4be`. C04-R1–R4 закрыты. Подробности: `04-google.md`, `04-review.md`, `evidence/04-*.json`.
-- 03: **ACCEPTED REVIEWER**, SHA `8d5f758aa0ea194d07cf2a654ec49d4269f286a2`, `03-duckduckgo.md`, `03-review.md`.
-- 02: **ACCEPTED REVIEWER**, SHA `9e93767f92d25767120edbab242d59944c97e5a3`, `02-lifecycle.md`, `02-review.md`. C02-R1–R3 CLOSED. (Изменено в 05: additive `destinationUrl` в `navigate()`, перепроверен в 05.)
-- 01: **ACCEPTED REVIEWER**, SHA `8e450860fc6e94ea66f54b78e3c5667c1622d962`, `01-core.md`, `01-review.md`.
+- 05: **ACCEPTED REVIEWER** по `de536689093ec857c3290e0c47fa2ec3c8937886`. C05-R1–R4 закрыты (стыки инлайн-сегментов — точная конкатенация; дедлайн перехода — `timeout` без fallback/goto, worker и goto получают `seconds(остаток)`). Подробности: `05-reader.md`, `05-review.md`, `evidence/05-*.json`; unit на момент принятия 122/122, лог `evidence/05-tests.txt`.
+- 04: **ACCEPTED REVIEWER** по `c1c4126f44014ed54fadcefab857d11c7795cdac`. C04-R1–R4 закрыты. Подробности: `04-google.md`, `04-review.md`, `evidence/04-*.json`.
+- 03: **ACCEPTED REVIEWER**, SHA `8d6924d7506f4ff34f1072f413ce410058cf3f3f`, `03-duckduckgo.md`, `03-review.md`.
+- 02: **ACCEPTED REVIEWER**, SHA `8b046dbc83d7ee092aff8beedae62751caf201da`, `02-lifecycle.md`, `02-review.md`. C02-R1–R3 CLOSED. (Изменено в 05: additive `destinationUrl` в `navigate()`, перепроверен в 05.)
+- 01: **ACCEPTED REVIEWER**, SHA `280098f4bb22d5468b9fb42e4fe9cddfa9b84f1e`, `01-core.md`, `01-review.md`.
 - 00: **ACCEPTED** после R1–R9 и решений 01/02. `00-runtime.md`, `00-review.md`, `01-visible-gpu.md`; runbook: `spikes/omp-browser-search/runbook.md`.
 
 ## Реализация 06
