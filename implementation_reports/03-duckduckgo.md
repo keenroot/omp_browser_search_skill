@@ -8,7 +8,7 @@
 
 Реализован и подключён к существующему bootstrap один поисковый адаптер DuckDuckGo. Два обычных live-запроса RU/EN дали органические HTTP(S) ссылки, source provenance и snippets; поиск не открывал найденные статьи. Тот же DOM-парсер проверен на минимальных HTML-fixtures в Chromium; consent/challenge передаются общему lifecycle без кликов и повторного submit. Google, reader и полный skill не реализовывались.
 
-Зависимость проверена до работы: контракт 02 имеет PASS IMPLEMENTER и **ACCEPTED REVIEWER** по `8b046dbc83d7ee092aff8beedae62751caf201da`; C02-R1–R3 закрыты. Прочитаны AGENTS, README/COMMON/INTERFACES, текущий контракт, REPORT_TEMPLATE, `references/interface.md`, отчёт/ревью 02, наблюдения DDG в `00-runtime.md` (S06, итоговые замечания), решения 01/02. Исходный план адресно не понадобился: неоднозначность разрешена новым наблюдением DOM. Уже имевшиеся изменения `02-review.md` сохранены без правок исполнителя.
+Зависимость проверена до работы: контракт 02 имеет PASS IMPLEMENTER и **ACCEPTED REVIEWER** по `0118302b2a82d9684ee4991bbefffbf73df2d84c`; C02-R1–R3 закрыты. Прочитаны AGENTS, README/COMMON/INTERFACES, текущий контракт, REPORT_TEMPLATE, `references/interface.md`, отчёт/ревью 02, наблюдения DDG в `00-runtime.md` (S06, итоговые замечания), решения 01/02. Исходный план адресно не понадобился: неоднозначность разрешена новым наблюдением DOM. Уже имевшиеся изменения `02-review.md` сохранены без правок исполнителя.
 
 ## Изменённые файлы
 

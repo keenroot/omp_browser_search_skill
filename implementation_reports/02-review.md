@@ -1,7 +1,7 @@
 # Итоговое REVIEW CONTRACT_02_BROWSER_LIFECYCLE
 
 Дата: 2026-11-18.
-Коммит: `8b046dbc83d7ee092aff8beedae62751caf201da`.
+Коммит: `0118302b2a82d9684ee4991bbefffbf73df2d84c`.
 Вердикт: **ACCEPTED**.
 Роль: REVIEWER. Реализация и отчёт IMPLEMENTER не изменялись; обновлены это ревью и STATE.
 
@@ -38,7 +38,7 @@
 # История: повторное REVIEW CONTRACT_02_BROWSER_LIFECYCLE
 
 Дата: 2026-11-18.
-Коммит: `e9a2624d0a62d74948fb891ea31d3a374a7a726e`.
+Коммит: `7e78cbe7b1f8c818a617b94289a770f9bbacc474`.
 Вердикт: **CHANGES_REQUIRED**.
 Роль: REVIEWER. Реализация и отчёт IMPLEMENTER не изменялись.
 
@@ -93,7 +93,7 @@
 # История: первичное REVIEW CONTRACT_02_BROWSER_LIFECYCLE
 
 Дата: 2026-11-18.
-Коммит: `7bf925b1c5c9b8e5b5285df7080fa4905b7113e8`.
+Коммит: `7c88cb778c52f5e8f3f392c753b946e6571f4fa6`.
 Вердикт: **CHANGES_REQUIRED**.
 Роль: REVIEWER. Код и отчёт IMPLEMENTER не изменялись.
 
